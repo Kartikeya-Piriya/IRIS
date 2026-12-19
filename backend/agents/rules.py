@@ -46,19 +46,19 @@ def find_limits(text: str) -> list[tuple[str, str, float]]:
     return found
 
 
-def _words(text: str) -> list[str]:
+def word_list(text: str) -> list[str]:
     words = [w[:-1] if len(w) > 3 and w.endswith("s") else w for w in re.findall(r"[a-z]+", text.lower())]
     return ["money" if w in MONEY else w for w in words if w not in SMALL]
 
 
-def _same(a: str, b: str) -> bool:
+def same_word(a: str, b: str) -> bool:
     return a == b or (len(a) > 5 and len(b) > 5 and a[:6] == b[:6])
 
 
 def _overlap(sentence: str, column: str) -> int:
     """How many words of the column's name the sentence uses."""
-    said = _words(sentence)
-    return sum(any(_same(w, x) for x in said) for w in set(_words(column)))
+    said = word_list(sentence)
+    return sum(any(same_word(w, x) for x in said) for w in set(word_list(column)))
 
 
 def deciding_column(text: str, columns: list[str]) -> tuple[str, str, str] | None:
@@ -67,9 +67,9 @@ def deciding_column(text: str, columns: list[str]) -> tuple[str, str, str] | Non
     for sentence in re.split(r"(?<=[.;!?])\s+|\n+", text):
         for pattern, order in ((LOWEST, "lowest first"), (HIGHEST, "highest first")):
             for sign in re.finditer(pattern, sentence, re.I):
-                after = _words(sentence[sign.start() :])
+                after = word_list(sentence[sign.start() :])
                 for column in columns:
-                    places = [i for i, w in enumerate(after) if any(_same(w, x) for x in _words(column))]
+                    places = [i for i, w in enumerate(after) if any(same_word(w, x) for x in word_list(column))]
                     if places and places[0] <= 4 and (best is None or places[0] < best[0]):
                         best = (places[0], sentence.strip(), column, order)
     return best[1:] if best else None

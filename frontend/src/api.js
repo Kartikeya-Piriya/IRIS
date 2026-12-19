@@ -63,20 +63,17 @@ export function createApi(base = DEFAULT_BASE, fetcher = globalThis.fetch) {
     runAgent: (task, model, document_ids, signal, output_format) => request('/api/agents/run',{method:'POST',json:{task,model,document_ids,...(output_format?{output_format}:{})},signal,timeout:310000})
   };
 }
-export const DOCUMENT_ACCEPT = '.pdf,.docx,.xlsx,.csv,.txt,.md,.png,.jpg,.jpeg';
-export const VISION_ACCEPT = 'image/png,image/jpeg';
-const docTypes = {
-  pdf:['application/pdf'], docx:['application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
-  xlsx:['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'], csv:['text/csv','application/vnd.ms-excel','text/plain'],
-  txt:['text/plain'], md:['text/markdown','text/plain'], png:['image/png'], jpg:['image/jpeg'], jpeg:['image/jpeg']
-};
+// Documents: anything goes except programs, archives, sound and video. The backend has the final say.
+export const DOCUMENT_ACCEPT = undefined;
+export const VISION_ACCEPT = 'image/*,.heic,.heif';
+const IMAGES = ['png','jpg','jpeg','webp','gif','bmp','tif','tiff','heic','heif'];
+const REFUSED = ['exe','dll','msi','app','dmg','pkg','apk','iso','bin','so','dylib','jar','zip','rar','7z','gz','tar','mp3','wav','m4a','mp4','mov','avi','mkv'];
 export function validateFile(file, type) {
   if (!file) return 'Choose a file.';
   const document = type === 'documents';
   const ext = file.name?.toLowerCase().split('.').pop();
-  const allowed = document ? Object.keys(docTypes).includes(ext) : ['png','jpg','jpeg'].includes(ext);
-  if (!allowed || (file.type && file.type !== 'application/octet-stream' && !docTypes[ext]?.includes(file.type)))
-    return document ? 'Use PDF, DOCX, XLSX, CSV, TXT, Markdown, PNG or JPEG.' : 'Use PNG or JPEG images.';
+  if (!document && !IMAGES.includes(ext)) return 'Use an image, such as PNG, JPG, WebP or HEIC.';
+  if (document && REFUSED.includes(ext)) return 'IRIS cannot read .' + ext + ' files. Use a document, spreadsheet, presentation, text file or image.';
   if (file.size === 0) return 'The selected file is empty.';
   const limit = document ? 25 : 10;
   if (file.size > limit * 1024 * 1024) return 'File exceeds the ' + limit + ' MiB limit.';

@@ -22,11 +22,11 @@ Open http://localhost:5173, keep UI preview **off**, and confirm that Health rep
 
 ## Demo flow
 
-1. Open Conversation, select Auto, ask a question. The response reports the actual selected model.
-2. Open Documents and index the sample `purchase_sop.docx` and `vendor_bids.xlsx` spreadsheet from `backend/samples/`. Ask a document question and inspect returned sources.
-3. Switch to Agents, select both indexed documents, choose Word or Excel as the deliverable, and request a comparison based on the SOP. Inspect the actual trace; download and open the resulting file.
+1. Open Conversation, keep **Auto model**, and ask a question.
+2. Open Documents and add the sample `purchase_sop.docx` and `vendor_bids.xlsx` spreadsheet from `backend/samples/`. Several files can be added at once, and each is read straight away. Most document, presentation, text, code and image files work. Ask a document question and inspect returned sources.
+3. Switch to Agents. Both files are already there. Choose **Compare bids** and send it. Inspect the actual trace; download and open the resulting file.
 4. Open Vision, attach the sample pressure gauge PNG, and request analysis.
-5. Show Settings & privacy: observed audit counters are evidence, not a certification of isolation. For stronger demo evidence use an offline machine after downloading the models.
+5. Select the outbound connections count in the header to open the network log: observed audit counters are evidence, not a certification of isolation. For stronger demo evidence use an offline machine after downloading the models.
 
 ## Verification
 

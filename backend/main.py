@@ -202,7 +202,7 @@ def create_app(data_dir: Path = config.DATA_DIR, runtime: Runtime | None = None,
     async def analyze(file: UploadFile = File(), prompt: str = Form("Describe this image for an engineer.", max_length=4000), model: str = Form(AUTO)):
         started = time.monotonic()
         if extract.kind_of(file.filename or "") != "image":
-            raise ApiError(415, "Send a PNG or JPEG image.")
+            raise ApiError(415, "Send an image, such as PNG, JPG, WebP or HEIC.")
         image = await asyncio.to_thread(extract.open_image, await read_upload(file))
         seen = await look(s.router, s.ocr, image, prompt, model)
         return {"response": seen["answer"], "model": seen["model"], "duration_ms": since(started)}
