@@ -19,7 +19,7 @@ Open http://localhost:5173, keep UI preview **off**, and confirm that Health rep
 ## Demo flow
 
 1. Open Conversation, select Auto, ask a question. The response reports the actual selected model.
-2. Open Documents and index a sample SOP PDF and vendor spreadsheet from `backend/samples/`. Ask a document question and inspect returned sources.
+2. Open Documents and index the sample `purchase_sop.docx` and `vendor_bids.xlsx` spreadsheet from `backend/samples/`. Ask a document question and inspect returned sources.
 3. Switch to Agents, select both indexed documents, choose Word or Excel as the deliverable, and request a comparison based on the SOP. Inspect the actual trace; download and open the resulting file.
 4. Open Vision, attach the sample pressure gauge PNG, and request analysis.
 5. Show Settings & privacy: observed audit counters are evidence, not a certification of isolation. For stronger demo evidence use an offline machine after downloading the models.
@@ -31,7 +31,7 @@ Open http://localhost:5173, keep UI preview **off**, and confirm that Health rep
 - CI integration exercises the real HTTP endpoints, document indexing, artifact generation and frontend API client with a **test-only** model transport.
 - For real inference, start Ollama and FastAPI and run `python backend/tests/live_check.py` from the repository root with the backend environment activated. Independently check answers and artifacts.
 
-The backend was developed for a Mac. Sandboxed code execution is disabled without the macOS sandbox; Windows/Linux support for inference and OCR requires real machine testing. IRIS is a hackathon prototype with local storage and no user authentication. Never expose it to an untrusted network or submit sensitive files to an unverified server.
+The backend was developed for a Mac. Sandboxed code execution is disabled without the macOS sandbox; Windows/Linux support for real inference requires machine testing. Linux CI with Tesseract reads scanned text, but the combined scanned bid-pack ranking test currently fails because the table is not recovered. That test is reported separately as a non-blocking portability limitation. Use separate SOP DOCX and vendor XLSX inputs for a reliable comparison; do not claim that combined scanned bid tables work cross-platform. IRIS is a hackathon prototype with local storage and no user authentication. Never expose it to an untrusted network or submit sensitive files to an unverified server.
 
 ## Repository layout
 
