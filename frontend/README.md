@@ -71,3 +71,5 @@ frontend/
 ## CH-19 addendum
 
 The official brief also requires automatic model selection, local OCR, sandboxed Python/spreadsheet tools, SOP retrieval, tangible Word/PPTX/Excel/code artifacts and network audit evidence. See [API_CONTRACT_EXTENSIONS.md](../API_CONTRACT_EXTENSIONS.md) on main. The frontend displays an Auto selector if reported by the backend, lets an agent choose the output format, downloads backend-produced artifacts via IDs, and exposes a live audit refresh in Settings. No telemetry values or successful artifacts are fabricated. These capabilities depend on the backend implementation and independent proof of actual network isolation.
+
+Browser checks: after `npm run build`, run `npx playwright install chromium` and `npm run test:browser`. CI captures actual screenshots of the compiled app with explicit preview fixtures under `test-results/screenshots/`.
