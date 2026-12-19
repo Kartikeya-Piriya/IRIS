@@ -4,6 +4,8 @@ import {Activity,ArrowDown,ArrowLeft,ArrowRight,ArrowUp,BookOpen,Bot,Check,Chevr
 import {createApi,DEFAULT_BASE,normalizeBase,validateFile,DOCUMENT_ACCEPT,VISION_ACCEPT} from './api.js';
 import {mockApi,mockModels} from './mock.js';
 
+const PUBLIC_PREVIEW = import.meta.env.VITE_PUBLIC_PREVIEW === 'true';
+const LOGO_URL = import.meta.env.BASE_URL + 'iris.svg';
 const modes = [
   {id:'chat',label:'Conversation',icon:MessageSquare,desc:'Ask, reason and create',title:'Your intelligence, in your control.',subtitle:'Think through complex questions, write, and explore ideas with your selected model.',placeholder:'Ask IRIS anything...',suggestions:['Explain a complex topic simply','Help me plan a project','Draft a professional email']},
   {id:'documents',label:'Documents',icon:FileText,desc:'Grounded answers from files',title:'Bring your documents to life.',subtitle:'Index PDFs, spreadsheets, SOPs and scans. Ask questions grounded in the selected document.',placeholder:'Ask a question about your document...',suggestions:['Summarize the key points','What are the main findings?','Extract the action items']},
@@ -15,7 +17,7 @@ const newSession = (mode='chat') => ({id:uid(),title:'New '+(mode==='chat'?'conv
 const humanSize = n => n < 1048576 ? Math.max(1,Math.round(n/1024))+' KB' : (n/1048576).toFixed(1)+' MB';
 const modelCapability = {chat:'chat',documents:'documents',vision:'vision',agents:'agents'};
 function I({component:Icon,size=18,...props}) { return <Icon size={size} strokeWidth={1.7} {...props}/> }
-function Logo({small=false}) { return <div className={'brand '+(small?'small':'')}><img src="/iris.svg" alt="" /><span>IRIS<small> SOVEREIGN</small></span></div> }
+function Logo({small=false}) { return <div className={'brand '+(small?'small':'')}><img src={LOGO_URL} alt="" /><span>IRIS<small> SOVEREIGN</small></span></div> }
 function Status({mock,health,connected}) {
   const state = mock?'preview':connected&&health?.model_ready?'ready':connected?'degraded':'offline';
   return <span className={'status-pill '+state}><span className="status-dot"/>{mock?'UI preview':state==='ready'?'Model ready':state==='degraded'?'Runtime unavailable':'Disconnected'}</span>
@@ -26,7 +28,7 @@ function App() {
  const [activeId,setActiveId]=useState(first.id);
  const [mode,setMode]=useState('chat');
  const [dark,setDark]=useState(()=>window.localStorage.getItem('iris-theme')!=='light');
- const [mock,setMock]=useState(false);
+ const [mock,setMock]=useState(PUBLIC_PREVIEW);
  const [base,setBase]=useState(DEFAULT_BASE);
  const [baseDraft,setBaseDraft]=useState(DEFAULT_BASE);
  const [settingsError,setSettingsError]=useState('');
@@ -112,14 +114,14 @@ function App() {
   else {setSessions(remaining);if(activeId===id){setActiveId(remaining[0].id);setMode(remaining[0].mode);}}
  }
  function changeMock(value) {
-  if(busy||uploading||value===mock)return;
+  if(PUBLIC_PREVIEW||busy||uploading||value===mock)return;
   // Keep fixture history separate from genuine inference.
   setMock(value);setConnected(false);setHealth(null);setModels([]);setModel('');setPdf(null);setIndexedDocs([]);setAgentDocIds([]);setImage(null);setError('');
   const s=newSession(mode==='settings'?'chat':mode);
   setSessions([s]);setActiveId(s.id);setDraft('');setSettingsError('');
  }
  function saveBase(event) {
-  event.preventDefault();try{
+  event.preventDefault();if(PUBLIC_PREVIEW)return;try{
    const value=normalizeBase(baseDraft);if(value!==base){const s=newSession();setSessions([s]);setActiveId(s.id);setDraft('');setPdf(null);setIndexedDocs([]);setAgentDocIds([]);setImage(null);}setBase(value);setBaseDraft(value);setConnected(false);setHealth(null);setModels([]);setSettingsError('');setRefresh(x=>x+1);
   }catch(e){setSettingsError(e.message)}
  }
@@ -220,11 +222,11 @@ function App() {
       {sidePanel&&<button className={'icon-btn context-toggle '+(showContext?'on':'')} aria-label="Toggle context panel" title="Toggle context panel" onClick={()=>setShowContext(v=>!v)}><I component={PanelRight}/></button>}
     </div>
    </header>
-   {mock&&<div className="preview-banner"><I component={CircleAlert} size={16}/><span>UI preview mode · fixed fixtures, no AI inference or file analysis.</span><button disabled={busy||uploading} onClick={()=>changeMock(false)}>Return to live mode <I component={ArrowRight} size={14}/></button></div>}
+   {mock&&<div className="preview-banner"><I component={CircleAlert} size={16}/><span>{PUBLIC_PREVIEW?'Public UI preview · fixed fixtures only; no local model connected, no inference or file analysis.':'UI preview mode · fixed fixtures, no AI inference or file analysis.'}</span>{!PUBLIC_PREVIEW&&<button disabled={busy||uploading} onClick={()=>changeMock(false)}>Return to live mode <I component={ArrowRight} size={14}/></button>}</div>}
    {mode==='settings'?<div className="settings-page">
     <div className="settings-inner"><p className="eyebrow">WORKSPACE CONTROL</p><h1>Settings & privacy</h1><p className="muted">Manage the model connection and inspect the actual privacy boundary.</p>
     <section className="settings-card"><div className="section-heading"><div className="section-icon"><I component={Cpu}/></div><div><h2>Local model runtime</h2><p>Connect to the FastAPI service and discover installed models.</p></div><Status mock={mock} health={health} connected={connected}/></div>
-      <form onSubmit={saveBase} className="endpoint-form"><label htmlFor="endpoint">Backend base URL (changing it clears session data)</label><div><input id="endpoint" autoComplete="off" placeholder="http://localhost:8000" value={baseDraft} onChange={e=>setBaseDraft(e.target.value)} disabled={busy}/><button className="primary-btn" type="submit">Connect</button></div></form>
+      {PUBLIC_PREVIEW?<p className="privacy-note">This public site is a UI preview only. To use IRIS with a real local model, run the source code on your own computer. No prompts or documents are submitted to a backend here.</p>:<form onSubmit={saveBase} className="endpoint-form"><label htmlFor="endpoint">Backend base URL (changing it clears session data)</label><div><input id="endpoint" autoComplete="off" placeholder="http://localhost:8000" value={baseDraft} onChange={e=>setBaseDraft(e.target.value)} disabled={busy}/><button className="primary-btn" type="submit">Connect</button></div></form>}
       {settingsError&&<p className="error-inline">{settingsError}</p>}
       <div className="runtime-meta"><span>Runtime <strong>{health?.runtime||'Unknown'}</strong></span><span>API <strong>{mock?'Fixture':connected?'Reachable':'Unreachable'}</strong></span><span>Model <strong>{health?.model_ready?'Ready':'Unavailable'}</strong></span><button className="text-btn" onClick={()=>setRefresh(x=>x+1)} disabled={checking}><I component={RefreshCw} size={15} className={checking?'spin':''}/> Refresh</button></div>
       <div className="model-list">{(mock?mockModels:models).length?(mock?mockModels:models).map(m=><div key={m.id} className="model-row"><I component={Cpu}/><div><strong>{m.name||m.id}</strong><small>{m.id} · {m.capabilities?.join(', ')||'Unknown capabilities'}</small></div><span className={'mini-tag '+(m.ready?'green':'')}>{mock?'Fixture':m.ready?'Ready':'Unavailable'}</span></div>):<p className="muted">No models reported. Check the backend and model runtime.</p>}</div>
@@ -237,19 +239,19 @@ function App() {
       {audit?<><div className="privacy-grid"><Info title="Outbound requests observed" value={audit.observed_outbound_requests==null?'Unavailable':String(audit.observed_outbound_requests)} icon={Activity}/><Info title="Blocked outbound attempts" value={audit.blocked_outbound_requests==null?'Unavailable':String(audit.blocked_outbound_requests)} icon={Shield}/><Info title="Evidence scope" value={audit.scope||'Unspecified'} icon={ScanEye}/><Info title="Verification" value={audit.verified===true&&audit.observed_outbound_requests===0?'Backend reports verified':'Unverified'} icon={ShieldCheck}/></div><p className="privacy-note">Source: {audit.source||'Unspecified'}. {audit.limitations||'Independently verify monitoring scope and enforcement.'}</p>{Array.isArray(audit.events)&&audit.events.length>0&&<div className="audit-events">{audit.events.slice(0,20).map((e,i)=><div className="audit-event" key={i}><span className="mini-tag">{e.disposition||'unknown'}</span><div><strong>{e.action||'Network event'}</strong><small>{e.destination||'Unknown destination'} · {e.timestamp||''}</small></div></div>)}</div>}</>:<p className="privacy-note">{auditLoading?'Retrieving audit evidence…':auditError} No air-gap claim is made without verified network evidence.</p>}</section>
     <section className="settings-card"><div className="section-heading"><div className="section-icon"><I component={Settings}/></div><div><h2>Interface preferences</h2><p>Appearance and explicit design-preview mode.</p></div></div>
      <div className="setting-row"><div><strong>Dark appearance</strong><p>Save your theme locally on this device.</p></div><Toggle enabled={dark} label="Dark appearance" onClick={()=>setDark(d=>!d)}/></div>
-     <div className="setting-row"><div><strong>UI preview mode</strong><p>Use labeled fixed fixtures. Switching clears the current session history and attachments.</p></div><Toggle enabled={mock} label="UI preview mode" disabled={busy||uploading} onClick={()=>changeMock(!mock)}/></div>
+     <div className="setting-row"><div><strong>UI preview mode</strong><p>{PUBLIC_PREVIEW?'The hosted site is locked to labeled interface fixtures.':'Use labeled fixed fixtures. Switching clears the current session history and attachments.'}</p></div><Toggle enabled={mock} label="UI preview mode" disabled={PUBLIC_PREVIEW||busy||uploading} onClick={()=>changeMock(!mock)}/></div>
     </section></div>
    </div>:<div className="workbench">
     <section className="conversation">
      <div className="conversation-scroll">
      {!current.messages.length&&!pending?<div className="welcome">
-       <div className="welcome-mark"><img src="/iris.svg" alt="IRIS"/><span className="mark-orbit one"/><span className="mark-orbit two"/></div>
+       <div className="welcome-mark"><img src={LOGO_URL} alt="IRIS"/><span className="mark-orbit one"/><span className="mark-orbit two"/></div>
        <div className="welcome-copy"><div className="eyebrow"><span className="eyebrow-dot"/> {currentMode.label.toUpperCase()} WORKSPACE</div><h1>{currentMode.title}</h1><p>{currentMode.subtitle}</p></div>
        <div className="feature-grid">{modes.filter(m=>m.id!==mode).map(m=><button className="feature-card" key={m.id} onClick={()=>selectMode(m.id)}><div className="feature-icon"><I component={m.icon} size={21}/></div><div><strong>{m.label}</strong><span>{m.desc}</span></div><I component={ArrowRight} size={16} className="feature-arrow"/></button>)}</div>
        {!mock&&!canRun&&<div className="connect-note"><I component={WifiOff} size={17}/><div><strong>No compatible local model connected</strong><span>Connect the backend in Settings, or use labeled UI preview.</span></div><button onClick={()=>selectMode('settings')}>Configure <I component={ArrowRight} size={14}/></button></div>}
      </div>:<div className="messages">
       {current.messages.map(m=><Message key={m.id} item={m} onCopy={()=>copy(m)} copied={copied===m.id} onDownload={downloadArtifact} downloading={downloadId}/>)}
-      {pending&&<><Message item={{role:'user',content:pending,id:'pending'}}/><div className="message assistant"><div className="avatar"><img src="/iris.svg" alt=""/></div><div className="message-body"><div className="message-meta"><strong>IRIS</strong><span>{mock?'Preview fixture':'Waiting for '+(selected?.name||model)}</span></div><div className="thinking"><span/><span/><span/> <p>{mode==='agents'?'Agent request running…':'Processing request…'}</p></div></div></div></>}
+      {pending&&<><Message item={{role:'user',content:pending,id:'pending'}}/><div className="message assistant"><div className="avatar"><img src={LOGO_URL} alt=""/></div><div className="message-body"><div className="message-meta"><strong>IRIS</strong><span>{mock?'Preview fixture':'Waiting for '+(selected?.name||model)}</span></div><div className="thinking"><span/><span/><span/> <p>{mode==='agents'?'Agent request running…':'Processing request…'}</p></div></div></div></>}
      </div>}
      <div ref={scrollRef}/>
      </div>
@@ -310,7 +312,7 @@ function Toggle({enabled,label,onClick,disabled}){return <button type="button" r
 function DropZone({type,description,onClick,onDrop,disabled}){const [over,setOver]=useState(false);return <button type="button" disabled={disabled} className={'drop-zone '+(over?'over':'')} onClick={onClick} onDragOver={e=>{e.preventDefault();if(!disabled)setOver(true)}} onDragLeave={()=>setOver(false)} onDrop={e=>{e.preventDefault();setOver(false);if(!disabled&&e.dataTransfer.files[0])onDrop(e.dataTransfer.files[0]);}}><div className="drop-icon"><I component={Upload} size={21}/></div><strong>Drop {type} here, or browse</strong><span>{description}</span></button>}
 function Message({item,onCopy,copied,onDownload,downloading}){
  const user=item.role==='user';
- return <div className={'message '+(user?'user':'assistant')}><div className="avatar">{user?<span>Y</span>:<img src="/iris.svg" alt=""/>}</div><div className="message-body"><div className="message-meta"><strong>{user?'You':'IRIS'}</strong>{!user&&<><span>{item.fixture?'UI preview fixture':item.model}</span>{Number.isFinite(item.duration)&&<span>· {(item.duration/1000).toFixed(2)}s</span>}{item.status&&<span>· {item.status}</span>}</>}</div>
+ return <div className={'message '+(user?'user':'assistant')}><div className="avatar">{user?<span>Y</span>:<img src={LOGO_URL} alt=""/>}</div><div className="message-body"><div className="message-meta"><strong>{user?'You':'IRIS'}</strong>{!user&&<><span>{item.fixture?'UI preview fixture':item.model}</span>{Number.isFinite(item.duration)&&<span>· {(item.duration/1000).toFixed(2)}s</span>}{item.status&&<span>· {item.status}</span>}</>}</div>
  {item.attachment&&<div className="message-file"><I component={FileText} size={14}/>{item.attachment}</div>}
  {user?<div className="user-content">{item.content}</div>:<div className="markdown"><ReactMarkdown skipHtml components={{img:({alt})=><span>[Image: {alt||'external content'}]</span>,a:({href,children})=><a href={href} target="_blank" rel="noopener noreferrer">{children}</a>}}>{item.content}</ReactMarkdown></div>}
  {!user&&Array.isArray(item.sources)&&item.sources.length>0&&<div className="sources"><strong><I component={BookOpen} size={15}/> Retrieved sources</strong>{item.sources.map((s,i)=><div key={i}><span>Page {s.page}</span><p>{s.snippet}</p></div>)}</div>}

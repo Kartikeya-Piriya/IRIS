@@ -2,6 +2,10 @@
 
 SHORE Hackathon · CH-19 · A local-first AI workbench that combines a React/Vite frontend with a FastAPI service and open-weight models via Ollama.
 
+## Public interface preview
+
+[Open IRIS in your browser](https://kartikeya-piriya.github.io/IRIS/). This hosted frontend is locked to labeled UI fixtures; it performs no AI inference, file analysis, or agent execution. For the actual sovereign AI demo, run the local backend and frontend below.
+
 ## Quick start (run both services on the same computer)
 
 **1. Set up the model runtime and backend once, while online.** Install Python 3.12+, Node.js 22+ and Ollama. Follow [backend setup](backend/README.md), including all three model pulls. Start Ollama with its cloud features disabled, then run FastAPI on port 8000.
