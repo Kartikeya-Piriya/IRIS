@@ -19,6 +19,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Install local OCR for scanned PDFs
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends tesseract-ocr
       - name: Install backend test requirements
         run: python -m pip install -r backend/requirements-dev.txt
       - name: Backend tests (stand-in model)
