@@ -15,7 +15,7 @@ export const mockApi = {
   chat: async (_message, model, _history, signal) => {
     await delay(signal); return {model,response:'**UI preview only.** This is a fixed interface fixture. Connect your local FastAPI backend to receive a genuine AI response.'};
   },
-  upload: async (file, signal) => { await delay(signal); return {document_id:'mock-preview',filename:file.name,status:'ready',pages:null,chunks:null}; },
+  upload: async (file, signal) => { await delay(signal); return {document_id:'mock-preview-'+globalThis.crypto.randomUUID(),filename:file.name,status:'ready',pages:null,chunks:null}; },
   query: async (_id,_question,model,signal) => {
     await delay(signal); return {model,response:'**UI preview only.** No PDF text was extracted or analyzed. A real backend will return an answer and its retrieved citations here.',sources:[]};
   },

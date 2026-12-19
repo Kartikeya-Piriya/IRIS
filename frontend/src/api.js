@@ -16,7 +16,7 @@ export function detailMessage(detail, fallback) {
 }
 export function createApi(base = DEFAULT_BASE, fetcher = globalThis.fetch) {
   const endpoint = normalizeBase(base);
-  async function request(path, { method = 'GET', json, form, signal, timeout = 120000 } = {}) {
+  async function request(path, { method = 'GET', json, form, signal, timeout = 310000 } = {}) {
     const controller = new AbortController();
     const abort = () => controller.abort(signal?.reason);
     if (signal?.aborted) abort();
@@ -60,17 +60,25 @@ export function createApi(base = DEFAULT_BASE, fetcher = globalThis.fetch) {
       if(!response.ok) throw new Error('Artifact download failed (' + response.status + ').');
       return response.blob();
     },
-    runAgent: (task, model, document_ids, signal, output_format) => request('/api/agents/run',{method:'POST',json:{task,model,document_ids,...(output_format?{output_format}:{})},signal,timeout:180000})
+    runAgent: (task, model, document_ids, signal, output_format) => request('/api/agents/run',{method:'POST',json:{task,model,document_ids,...(output_format?{output_format}:{})},signal,timeout:310000})
   };
 }
+export const DOCUMENT_ACCEPT = '.pdf,.docx,.xlsx,.csv,.txt,.md,.png,.jpg,.jpeg';
+export const VISION_ACCEPT = 'image/png,image/jpeg';
+const docTypes = {
+  pdf:['application/pdf'], docx:['application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
+  xlsx:['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'], csv:['text/csv','application/vnd.ms-excel','text/plain'],
+  txt:['text/plain'], md:['text/markdown','text/plain'], png:['image/png'], jpg:['image/jpeg'], jpeg:['image/jpeg']
+};
 export function validateFile(file, type) {
   if (!file) return 'Choose a file.';
-  const pdf = type === 'documents';
-  const allowed = pdf ? /\.pdf$/i : /\.(png|jpe?g|webp)$/i;
-  const mime = pdf ? ['application/pdf'] : ['image/png','image/jpeg','image/webp'];
-  if (!allowed.test(file.name) || (file.type && !mime.includes(file.type))) return pdf ? 'Only PDF files are supported.' : 'Use PNG, JPEG or WebP images.';
+  const document = type === 'documents';
+  const ext = file.name?.toLowerCase().split('.').pop();
+  const allowed = document ? Object.keys(docTypes).includes(ext) : ['png','jpg','jpeg'].includes(ext);
+  if (!allowed || (file.type && file.type !== 'application/octet-stream' && !docTypes[ext]?.includes(file.type)))
+    return document ? 'Use PDF, DOCX, XLSX, CSV, TXT, Markdown, PNG or JPEG.' : 'Use PNG or JPEG images.';
   if (file.size === 0) return 'The selected file is empty.';
-  const limit = pdf ? 20 : 10;
+  const limit = document ? 25 : 10;
   if (file.size > limit * 1024 * 1024) return 'File exceeds the ' + limit + ' MiB limit.';
   return null;
 }

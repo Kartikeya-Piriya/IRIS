@@ -43,7 +43,7 @@ test('validation accepts valid file and rejects invalid/oversized files',()=>{
  assert.equal(validateFile(file,'documents'),null);
  assert.match(validateFile(file,'vision'),/PNG/);
  assert.match(validateFile(new File([],'empty.pdf'),'documents'),/empty/);
- assert.match(validateFile({name:'huge.pdf',size:21*1024*1024,type:'application/pdf'},'documents'),/limit/);
+ assert.match(validateFile({name:'huge.pdf',size:26*1024*1024,type:'application/pdf'},'documents'),/limit/);
 });
 test('mock response labels fixture and does not claim local inference',async()=>{
  assert.equal((await mockApi.health()).model_ready,false);
@@ -60,4 +60,16 @@ test('extension supports audit and optional agent output format',async()=>{
 });
 test('artifact download uses encoded ID and configured API base',async()=>{
  const {api,calls}=setup();const blob=await api.artifact('file/123');assert.ok(blob instanceof Blob);assert.equal(calls[0].url,'http://localhost:8000/api/artifacts/file%2F123');
+});
+
+test('file validation matches the FastAPI parser formats',()=>{
+  assert.equal(validateFile(new File(['x'],'vendor_bids.xlsx',{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}),'documents'),null);
+  assert.equal(validateFile(new File(['x'],'purchase_sop.docx',{type:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'}),'documents'),null);
+  assert.equal(validateFile(new File(['x'],'bids.csv',{type:'text/csv'}),'documents'),null);
+  assert.equal(validateFile(new File(['x'],'scan.png',{type:'image/png'}),'documents'),null);
+  assert.match(validateFile(new File(['x'],'image.webp',{type:'image/webp'}),'vision'),/PNG or JPEG/);
+});
+test('agent sends all selected document IDs and requested format',async()=>{
+  const {api,calls}=setup();await api.runAgent('Compare bids','auto',['sop','bids'],undefined,'docx');
+  assert.deepEqual(JSON.parse(calls[0].body),{task:'Compare bids',model:'auto',document_ids:['sop','bids'],output_format:'docx'});
 });
