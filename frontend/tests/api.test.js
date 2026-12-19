@@ -53,3 +53,11 @@ test('cancelled mock request rejects',async()=>{
  const ctrl=new AbortController();ctrl.abort(new Error('Cancelled'));
  await assert.rejects(mockApi.chat('hi','mock-ui',[],ctrl.signal),/Cancelled/);
 });
+
+test('extension supports audit and optional agent output format',async()=>{
+ const {api,calls}=setup();await api.audit();await api.runAgent('make deck','auto',[],undefined,'pptx');
+ assert.equal(calls[0].url,'http://localhost:8000/api/audit');assert.equal(JSON.parse(calls[1].body).output_format,'pptx');
+});
+test('artifact download uses encoded ID and configured API base',async()=>{
+ const {api,calls}=setup();const blob=await api.artifact('file/123');assert.ok(blob instanceof Blob);assert.equal(calls[0].url,'http://localhost:8000/api/artifacts/file%2F123');
+});

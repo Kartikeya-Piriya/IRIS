@@ -10,6 +10,8 @@ export const mockModels = [{id:'mock-ui',name:'UI preview fixture',capabilities:
 export const mockApi = {
   health: async () => ({status:'preview',runtime:'none',model_ready:false,local:false}),
   models: async () => ({models:mockModels}),
+  audit: async () => {throw new Error('Audit evidence is unavailable in preview mode.');},
+  artifact: async () => {throw new Error('No artifacts are generated in preview mode.');},
   chat: async (_message, model, _history, signal) => {
     await delay(signal); return {model,response:'**UI preview only.** This is a fixed interface fixture. Connect your local FastAPI backend to receive a genuine AI response.'};
   },

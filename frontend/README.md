@@ -67,3 +67,7 @@ frontend/
 - PDF preview uses the browser's native PDF renderer; image preview is local. Frontend file validation is a convenience, not a security boundary. Backend must validate files independently.
 - Privacy/readiness claims reflect actual backend-reported state and do not certify model locality, access control, or retention.
 - AI assistance: source developed with ChatGPT; team is responsible for reviewing and explaining it. Backend teammate contributes separate implementation.
+
+## CH-19 addendum
+
+The official brief also requires automatic model selection, local OCR, sandboxed Python/spreadsheet tools, SOP retrieval, tangible Word/PPTX/Excel/code artifacts and network audit evidence. See [API_CONTRACT_EXTENSIONS.md](../API_CONTRACT_EXTENSIONS.md) on main. The frontend displays an Auto selector if reported by the backend, lets an agent choose the output format, downloads backend-produced artifacts via IDs, and exposes a live audit refresh in Settings. No telemetry values or successful artifacts are fabricated. These capabilities depend on the backend implementation and independent proof of actual network isolation.

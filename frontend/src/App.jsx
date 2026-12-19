@@ -1,6 +1,6 @@
 import React, {useEffect,useMemo,useRef,useState} from 'react';
 import ReactMarkdown from 'react-markdown';
-import {Activity,ArrowDown,ArrowLeft,ArrowRight,ArrowUp,BookOpen,Bot,Check,ChevronDown,ChevronRight,CircleAlert,Clock3,Command,Copy,Cpu,FileText,FolderOpen,History,Image as ImageIcon,LockKeyhole,Menu,MessageSquare,Moon,PanelRight,Plus,RefreshCw,ScanEye,Settings,Shield,ShieldCheck,Square,Sun,Upload,WifiOff,Workflow,X} from 'lucide-react';
+import {Activity,ArrowDown,ArrowLeft,ArrowRight,ArrowUp,BookOpen,Bot,Check,ChevronDown,ChevronRight,CircleAlert,Clock3,Command,Copy,Cpu,Download,FileText,FolderOpen,History,Image as ImageIcon,LockKeyhole,Menu,MessageSquare,Moon,PanelRight,Plus,RefreshCw,ScanEye,Settings,Shield,ShieldCheck,Square,Sun,Upload,WifiOff,Workflow,X} from 'lucide-react';
 import {createApi,DEFAULT_BASE,normalizeBase,validateFile} from './api.js';
 import {mockApi,mockModels} from './mock.js';
 
@@ -42,6 +42,11 @@ function App() {
  const [pdf,setPdf]=useState(null);
  const [image,setImage]=useState(null);
  const [uploading,setUploading]=useState(false);
+ const [outputFormat,setOutputFormat]=useState('');
+ const [audit,setAudit]=useState(null);
+ const [auditError,setAuditError]=useState('Audit evidence has not been retrieved.');
+ const [auditLoading,setAuditLoading]=useState(false);
+ const [downloadId,setDownloadId]=useState('');
  const [showSidebar,setShowSidebar]=useState(false);
  const [showContext,setShowContext]=useState(true);
  const [copied,setCopied]=useState('');
@@ -146,16 +151,32 @@ function App() {
    if(mode==='chat')result=await api.chat(prompt,model,current.messages.filter(m=>!m.fixture).map(m=>({role:m.role,content:m.content})),signal);
    if(mode==='documents')result=await api.query(pdf.record.document_id,prompt,model,signal);
    if(mode==='vision')result=await api.analyze(image.file,prompt,model,signal);
-   if(mode==='agents')result=await api.runAgent(prompt,model,pdf?.record?[pdf.record.document_id]:[],signal);
+   if(mode==='agents')result=await api.runAgent(prompt,model,pdf?.record?[pdf.record.document_id]:[],signal,outputFormat||undefined);
    if(typeof result?.response!=='string')throw new Error('Backend response is missing the response field.');
    const user={id:uid(),role:'user',content:prompt,fixture:mock,attachment:mode==='documents'?pdf.file.name:mode==='vision'?image.file.name:undefined};
-   const assistant={id:uid(),role:'assistant',content:result.response,fixture:mock,model:result.model||model,sources:result.sources,steps:result.steps,status:result.status,duration:result.duration_ms};
+   const assistant={id:uid(),role:'assistant',content:result.response,fixture:mock,model:result.model||model,sources:result.sources,steps:result.steps,artifacts:result.artifacts,status:result.status,duration:result.duration_ms};
    setSessions(old=>old.map(s=>s.id===activeId?{...s,title:s.messages.length?s.title:prompt.slice(0,48),updated:Date.now(),messages:[...s.messages,user,assistant]}:s));
    setDraft('');
   }catch(e){setError(controller.signal.aborted?'Request cancelled. Backend execution may continue.':e.message||'Request failed.');}
   finally{setPending(null);setBusy(false);taskAbort.current=null;}
  }
  async function copy(message){try{await navigator.clipboard.writeText(message.content);setCopied(message.id);setTimeout(()=>setCopied(''),1400);}catch{setError('Clipboard access is unavailable.')}}
+ async function refreshAudit(){
+  if(mock){setAudit(null);setAuditError('Audit evidence is unavailable in preview mode.');return;}
+  setAuditLoading(true);setAuditError('');
+  try{const result=await api.audit();if(!result||typeof result!=='object')throw new Error('Invalid audit response.');setAudit(result)}
+  catch(e){setAudit(null);setAuditError(e.message||'Audit endpoint unavailable.')}
+  finally{setAuditLoading(false)}
+ }
+ useEffect(()=>{if(mode==='settings'){refreshAudit()}else{setAudit(null);setAuditError('Audit evidence has not been retrieved.')}},[mode,api,refresh]);
+ async function downloadArtifact(artifact){
+  if(mock||downloadId||!artifact?.id)return;
+  setDownloadId(artifact.id);setError('');
+  try{
+   const blob=await api.artifact(artifact.id);
+   const url=URL.createObjectURL(blob);const anchor=document.createElement('a');anchor.href=url;anchor.download=(artifact.filename||'iris-deliverable').replace(/[\\/]/g,'_');document.body.appendChild(anchor);anchor.click();anchor.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
+  }catch(e){setError(e.message||'Download failed.')}finally{setDownloadId('')}
+ }
  const backendLabel=base||'Same origin';
  const isAttached=mode==='documents'?pdf:mode==='vision'?image:null;
  const sidePanel=mode==='documents'||mode==='vision'||mode==='agents';
@@ -197,6 +218,8 @@ function App() {
       <div className="privacy-grid"><Info title="Inference destination" value={mock?'None · preview':backendLabel} icon={Cpu}/><Info title="Data locality" value={mock?'No inference':connected&&health?.local===true?'Backend reports on-prem':'Unverified'} icon={LockKeyhole}/><Info title="Chat history" value="Session memory only" icon={History}/><Info title="Network fallback" value="Disabled in frontend" icon={ShieldCheck}/></div>
       <p className="privacy-note">In live mode, messages and selected uploads are sent to the configured backend. Its retention, encryption, authentication and actual model routing must be verified separately. Never submit confidential data to an untrusted endpoint.</p>
     </section>
+    <section className="settings-card"><div className="section-heading"><div className="section-icon"><I component={Activity}/></div><div><h2>Network audit evidence</h2><p>Inspect observed traffic and local execution scope.</p></div><button className="text-btn" onClick={refreshAudit} disabled={auditLoading}><I component={RefreshCw} className={auditLoading?'spin':''} size={15}/> Refresh</button></div>
+      {audit?<><div className="privacy-grid"><Info title="Outbound requests observed" value={audit.observed_outbound_requests==null?'Unavailable':String(audit.observed_outbound_requests)} icon={Activity}/><Info title="Blocked outbound attempts" value={audit.blocked_outbound_requests==null?'Unavailable':String(audit.blocked_outbound_requests)} icon={Shield}/><Info title="Evidence scope" value={audit.scope||'Unspecified'} icon={ScanEye}/><Info title="Verification" value={audit.verified===true&&audit.observed_outbound_requests===0?'Backend reports verified':'Unverified'} icon={ShieldCheck}/></div><p className="privacy-note">Source: {audit.source||'Unspecified'}. {audit.limitations||'Independently verify monitoring scope and enforcement.'}</p>{Array.isArray(audit.events)&&audit.events.length>0&&<div className="audit-events">{audit.events.slice(-20).reverse().map((e,i)=><div className="audit-event" key={i}><span className="mini-tag">{e.disposition||'unknown'}</span><div><strong>{e.action||'Network event'}</strong><small>{e.destination||'Unknown destination'} · {e.timestamp||''}</small></div></div>)}</div>}</>:<p className="privacy-note">{auditLoading?'Retrieving audit evidence…':auditError} No air-gap claim is made without verified network evidence.</p>}</section>
     <section className="settings-card"><div className="section-heading"><div className="section-icon"><I component={Settings}/></div><div><h2>Interface preferences</h2><p>Appearance and explicit design-preview mode.</p></div></div>
      <div className="setting-row"><div><strong>Dark appearance</strong><p>Save your theme locally on this device.</p></div><Toggle enabled={dark} label="Dark appearance" onClick={()=>setDark(d=>!d)}/></div>
      <div className="setting-row"><div><strong>UI preview mode</strong><p>Use labeled fixed fixtures. Switching clears the current session history and attachments.</p></div><Toggle enabled={mock} label="UI preview mode" disabled={busy||uploading} onClick={()=>changeMock(!mock)}/></div>
@@ -210,7 +233,7 @@ function App() {
        <div className="feature-grid">{modes.filter(m=>m.id!==mode).map(m=><button className="feature-card" key={m.id} onClick={()=>selectMode(m.id)}><div className="feature-icon"><I component={m.icon} size={21}/></div><div><strong>{m.label}</strong><span>{m.desc}</span></div><I component={ArrowRight} size={16} className="feature-arrow"/></button>)}</div>
        {!mock&&!canRun&&<div className="connect-note"><I component={WifiOff} size={17}/><div><strong>No compatible local model connected</strong><span>Connect the backend in Settings, or use labeled UI preview.</span></div><button onClick={()=>selectMode('settings')}>Configure <I component={ArrowRight} size={14}/></button></div>}
      </div>:<div className="messages">
-      {current.messages.map(m=><Message key={m.id} item={m} onCopy={()=>copy(m)} copied={copied===m.id}/>)}
+      {current.messages.map(m=><Message key={m.id} item={m} onCopy={()=>copy(m)} copied={copied===m.id} onDownload={downloadArtifact} downloading={downloadId}/>)}
       {pending&&<><Message item={{role:'user',content:pending,id:'pending'}}/><div className="message assistant"><div className="avatar"><img src="/iris.svg" alt=""/></div><div className="message-body"><div className="message-meta"><strong>IRIS</strong><span>{mock?'Preview fixture':'Waiting for '+(selected?.name||model)}</span></div><div className="thinking"><span/><span/><span/> <p>{mode==='agents'?'Agent request running…':'Processing request…'}</p></div></div></div></>}
      </div>}
      <div ref={scrollRef}/>
@@ -254,6 +277,7 @@ function App() {
        {busy&&<div className="progress-line"><i/></div>}
        <div className="trace-list">{trace.map((step,i)=><div className="trace-step" key={i}><span className={'trace-dot '+step.status}>{step.status==='completed'?<I component={Check} size={13}/>:step.status==='failed'?<I component={X} size={13}/>:<I component={Clock3} size={13}/>}</span><div><strong>{step.name}</strong><span className="step-status">{step.status}</span><p>{step.detail}</p></div></div>)}</div>
        {!trace.length&&!busy&&<div className="context-info"><I component={Workflow}/><strong>Real execution trace</strong><p>Steps will appear here when the backend returns its actual execution results.</p></div>}
+       <div className="context-info"><I component={FolderOpen}/><strong>Deliverable format</strong><p>Request a concrete output file. The backend must generate the selected format.</p><select aria-label="Agent deliverable format" className="format-select" value={outputFormat} onChange={e=>setOutputFormat(e.target.value)} disabled={busy}><option value="">Automatic / backend decides</option><option value="docx">Word document (.docx)</option><option value="pptx">PowerPoint (.pptx)</option><option value="xlsx">Excel workbook (.xlsx)</option><option value="code">Verified code</option><option value="text">Text</option></select></div>
        <div className="context-info"><I component={FileText}/><strong>Document context</strong><p>{pdf?.record?(mock?'Fixture: ':'Indexed: ')+pdf.file.name:'No indexed document attached. Use Documents to add context.'}</p>{!pdf?.record&&<button className="text-btn" onClick={()=>selectMode('documents')} disabled={busy}>Open documents <I component={ArrowRight} size={14}/></button>}</div>
       </>}
       <div className="context-bottom"><I component={Shield} size={15}/><span>{mock?'No data processing in preview.':'Files are sent only on explicit upload or analysis.'}</span></div>
@@ -266,12 +290,13 @@ function useObjectUrl(file){const[url,setUrl]=useState('');useEffect(()=>{if(!fi
 function Info({title,value,icon}){return <div className="info-tile"><I component={icon}/><span>{title}</span><strong title={value}>{value}</strong></div>}
 function Toggle({enabled,label,onClick,disabled}){return <button type="button" role="switch" aria-checked={enabled} aria-label={label} className={'toggle '+(enabled?'checked':'')} onClick={onClick} disabled={disabled}><span/></button>}
 function DropZone({type,description,onClick,onDrop,disabled}){const [over,setOver]=useState(false);return <button type="button" disabled={disabled} className={'drop-zone '+(over?'over':'')} onClick={onClick} onDragOver={e=>{e.preventDefault();if(!disabled)setOver(true)}} onDragLeave={()=>setOver(false)} onDrop={e=>{e.preventDefault();setOver(false);if(!disabled&&e.dataTransfer.files[0])onDrop(e.dataTransfer.files[0]);}}><div className="drop-icon"><I component={Upload} size={21}/></div><strong>Drop {type} here, or browse</strong><span>{description}</span></button>}
-function Message({item,onCopy,copied}){
+function Message({item,onCopy,copied,onDownload,downloading}){
  const user=item.role==='user';
  return <div className={'message '+(user?'user':'assistant')}><div className="avatar">{user?<span>Y</span>:<img src="/iris.svg" alt=""/>}</div><div className="message-body"><div className="message-meta"><strong>{user?'You':'IRIS'}</strong>{!user&&<><span>{item.fixture?'UI preview fixture':item.model}</span>{Number.isFinite(item.duration)&&<span>· {(item.duration/1000).toFixed(2)}s</span>}{item.status&&<span>· {item.status}</span>}</>}</div>
  {item.attachment&&<div className="message-file"><I component={FileText} size={14}/>{item.attachment}</div>}
  {user?<div className="user-content">{item.content}</div>:<div className="markdown"><ReactMarkdown skipHtml components={{img:({alt})=><span>[Image: {alt||'external content'}]</span>,a:({href,children})=><a href={href} target="_blank" rel="noopener noreferrer">{children}</a>}}>{item.content}</ReactMarkdown></div>}
  {!user&&Array.isArray(item.sources)&&item.sources.length>0&&<div className="sources"><strong><I component={BookOpen} size={15}/> Retrieved sources</strong>{item.sources.map((s,i)=><div key={i}><span>Page {s.page}</span><p>{s.snippet}</p></div>)}</div>}
+ {!user&&Array.isArray(item.artifacts)&&item.artifacts.length>0&&<div className="artifact-list"><strong className="artifact-heading"><I component={FolderOpen} size={16}/> Generated deliverables</strong>{item.artifacts.map((artifact,i)=><button className="artifact-row" key={artifact.id||i} disabled={item.fixture||!artifact.id||Boolean(downloading)} onClick={()=>onDownload?.(artifact)}><div className="section-icon"><I component={FileText}/></div><div><strong>{artifact.filename||'Deliverable'}</strong><span>{Number.isFinite(artifact.size_bytes)?humanSize(artifact.size_bytes):'Download file'}</span></div><I component={downloading===artifact.id?RefreshCw:Download} size={17} className={downloading===artifact.id?'spin':''}/></button>)}</div>}
  {!user&&<div className="message-actions"><button className="text-btn" onClick={onCopy}><I component={copied?Check:Copy} size={15}/>{copied?'Copied':'Copy'}</button></div>}
  </div></div>
 }

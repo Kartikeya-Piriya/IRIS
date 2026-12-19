@@ -54,7 +54,13 @@ export function createApi(base = DEFAULT_BASE, fetcher = globalThis.fetch) {
     upload: (file, signal) => request('/api/documents/upload', {method:'POST',form:formWithFile(file),signal}),
     query: (document_id, question, model, signal) => request('/api/documents/query', {method:'POST',json:{document_id,question,model},signal}),
     analyze: (file,prompt,model,signal) => request('/api/images/analyze',{method:'POST',form:formWithFile(file,{prompt,model}),signal}),
-    runAgent: (task, model, document_ids, signal) => request('/api/agents/run',{method:'POST',json:{task,model,document_ids},signal,timeout:180000})
+    audit: signal => request('/api/audit',{signal,timeout:8000}),
+    artifact: async (id, signal) => {
+      const response = await fetcher(endpoint + '/api/artifacts/' + encodeURIComponent(id),{signal});
+      if(!response.ok) throw new Error('Artifact download failed (' + response.status + ').');
+      return response.blob();
+    },
+    runAgent: (task, model, document_ids, signal, output_format) => request('/api/agents/run',{method:'POST',json:{task,model,document_ids,...(output_format?{output_format}:{})},signal,timeout:180000})
   };
 }
 export function validateFile(file, type) {
