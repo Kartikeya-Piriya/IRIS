@@ -1,0 +1,40 @@
+# IRIS — Sovereign AI Workbench
+
+SHORE Hackathon · CH-19 · A local-first AI workbench that combines a React/Vite frontend with a FastAPI service and open-weight models via Ollama.
+
+## Quick start (run both services on the same computer)
+
+**1. Set up the model runtime and backend once, while online.** Install Python 3.12+, Node.js 22+ and Ollama. Follow [backend setup](backend/README.md), including all three model pulls. Start Ollama with its cloud features disabled, then run FastAPI on port 8000.
+
+**2. In a new terminal, run the frontend from this repository:**
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Open http://localhost:5173, keep UI preview **off**, and confirm that Health reports a ready local model. The frontend defaults to http://localhost:8000. If needed, use Settings to set the backend URL.
+
+## Demo flow
+
+1. Open Conversation, select Auto, ask a question. The response reports the actual selected model.
+2. Open Documents and index a sample SOP PDF and vendor spreadsheet from `backend/samples/`. Ask a document question and inspect returned sources.
+3. Switch to Agents, select both indexed documents, choose Word or Excel as the deliverable, and request a comparison based on the SOP. Inspect the actual trace; download and open the resulting file.
+4. Open Vision, attach the sample pressure gauge PNG, and request analysis.
+5. Show Settings & privacy: observed audit counters are evidence, not a certification of isolation. For stronger demo evidence use an offline machine after downloading the models.
+
+## Verification
+
+- `frontend/`: `npm test`, `npm run build`, and `npm run test:browser`.
+- `backend/`: `python -m pytest` after installing development requirements; tests use a stand-in model.
+- CI integration exercises the real HTTP endpoints, document indexing, artifact generation and frontend API client with a **test-only** model transport.
+- For real inference, start Ollama and FastAPI and run `python backend/tests/live_check.py` from the repository root with the backend environment activated. Independently check answers and artifacts.
+
+The backend was developed for a Mac. Sandboxed code execution is disabled without the macOS sandbox; Windows/Linux support for inference and OCR requires real machine testing. IRIS is a hackathon prototype with local storage and no user authentication. Never expose it to an untrusted network or submit sensitive files to an unverified server.
+
+## Repository layout
+
+- [frontend/](frontend/) — React interface and API client
+- [backend/](backend/) — FastAPI, model routing, RAG, OCR, agent tools and artifact storage
+- [API contract](API_CONTRACT.md) and [extensions](API_CONTRACT_EXTENSIONS.md) — shared schemas

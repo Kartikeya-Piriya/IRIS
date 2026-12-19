@@ -1,12 +1,12 @@
 import React, {useEffect,useMemo,useRef,useState} from 'react';
 import ReactMarkdown from 'react-markdown';
 import {Activity,ArrowDown,ArrowLeft,ArrowRight,ArrowUp,BookOpen,Bot,Check,ChevronDown,ChevronRight,CircleAlert,Clock3,Command,Copy,Cpu,Download,FileText,FolderOpen,History,Image as ImageIcon,LockKeyhole,Menu,MessageSquare,Moon,PanelRight,Plus,RefreshCw,ScanEye,Settings,Shield,ShieldCheck,Square,Sun,Upload,WifiOff,Workflow,X} from 'lucide-react';
-import {createApi,DEFAULT_BASE,normalizeBase,validateFile} from './api.js';
+import {createApi,DEFAULT_BASE,normalizeBase,validateFile,DOCUMENT_ACCEPT,VISION_ACCEPT} from './api.js';
 import {mockApi,mockModels} from './mock.js';
 
 const modes = [
   {id:'chat',label:'Conversation',icon:MessageSquare,desc:'Ask, reason and create',title:'Your intelligence, in your control.',subtitle:'Think through complex questions, write, and explore ideas with your selected model.',placeholder:'Ask IRIS anything...',suggestions:['Explain a complex topic simply','Help me plan a project','Draft a professional email']},
-  {id:'documents',label:'Documents',icon:FileText,desc:'Grounded answers from PDFs',title:'Bring your documents to life.',subtitle:'Upload a PDF, retrieve relevant context, and ask questions with page-level citations.',placeholder:'Ask a question about your PDF...',suggestions:['Summarize the key points','What are the main findings?','Extract the action items']},
+  {id:'documents',label:'Documents',icon:FileText,desc:'Grounded answers from files',title:'Bring your documents to life.',subtitle:'Index PDFs, spreadsheets, SOPs and scans. Ask questions grounded in the selected document.',placeholder:'Ask a question about your document...',suggestions:['Summarize the key points','What are the main findings?','Extract the action items']},
   {id:'vision',label:'Vision',icon:ScanEye,desc:'Understand images',title:'See more than pixels.',subtitle:'Attach an image and explore it using a compatible local multimodal model.',placeholder:'What would you like to know about this image?',suggestions:['Describe this image','Explain what is happening','Find the important details']},
   {id:'agents',label:'Agents',icon:Workflow,desc:'Plan and execute tasks',title:'Turn intent into action.',subtitle:'Give IRIS a goal and review the execution trace returned by your local agent.',placeholder:'Describe a task for your agent...',suggestions:['Create an action plan','Extract tasks from my document','Research this workspace context']}
 ];
@@ -40,6 +40,8 @@ function App() {
  const [pending,setPending]=useState(null);
  const [error,setError]=useState('');
  const [pdf,setPdf]=useState(null);
+ const [indexedDocs,setIndexedDocs]=useState([]);
+ const [agentDocIds,setAgentDocIds]=useState([]);
  const [image,setImage]=useState(null);
  const [uploading,setUploading]=useState(false);
  const [outputFormat,setOutputFormat]=useState('');
@@ -54,6 +56,8 @@ function App() {
  const taskAbort=useRef(null), uploadAbort=useRef(null), inputRef=useRef(null), scrollRef=useRef(null), fileInput=useRef(null);
  const imageUrl = useObjectUrl(image?.file);
  const pdfUrl = useObjectUrl(pdf?.file);
+ const pdfIsPdf = /\.pdf$/i.test(pdf?.file?.name||'');
+ const pdfIsImage = /\.(png|jpe?g)$/i.test(pdf?.file?.name||'');
  const api=useMemo(()=>mock?mockApi:createApi(base),[mock,base]);
  const current=sessions.find(s=>s.id===activeId)||first;
  const currentMode=modes.find(m=>m.id===mode)||modes[0];
@@ -110,13 +114,13 @@ function App() {
  function changeMock(value) {
   if(busy||uploading||value===mock)return;
   // Keep fixture history separate from genuine inference.
-  setMock(value);setConnected(false);setHealth(null);setModels([]);setModel('');setPdf(null);setImage(null);setError('');
+  setMock(value);setConnected(false);setHealth(null);setModels([]);setModel('');setPdf(null);setIndexedDocs([]);setAgentDocIds([]);setImage(null);setError('');
   const s=newSession(mode==='settings'?'chat':mode);
   setSessions([s]);setActiveId(s.id);setDraft('');setSettingsError('');
  }
  function saveBase(event) {
   event.preventDefault();try{
-   const value=normalizeBase(baseDraft);if(value!==base){const s=newSession();setSessions([s]);setActiveId(s.id);setDraft('');setPdf(null);setImage(null);}setBase(value);setBaseDraft(value);setConnected(false);setHealth(null);setModels([]);setSettingsError('');setRefresh(x=>x+1);
+   const value=normalizeBase(baseDraft);if(value!==base){const s=newSession();setSessions([s]);setActiveId(s.id);setDraft('');setPdf(null);setIndexedDocs([]);setAgentDocIds([]);setImage(null);}setBase(value);setBaseDraft(value);setConnected(false);setHealth(null);setModels([]);setSettingsError('');setRefresh(x=>x+1);
   }catch(e){setSettingsError(e.message)}
  }
  function chooseFile(file,kind=mode){
@@ -127,21 +131,32 @@ function App() {
   if(type==='documents')setPdf({file,record:null});else setImage({file});
  }
  async function uploadPdf(){
-  if(!pdf?.file||uploading||busy)return;
-  if(!mock&&!connected){setError('Connect the FastAPI backend before indexing a PDF.');return;}
+  if(!pdf?.file||uploading||busy||pdf.record)return;
+  if(indexedDocs.length>=20){setError('Remove a document from the workspace before indexing another (20 maximum).');return;}
+  if(!mock&&!connected){setError('Connect the FastAPI backend before indexing a document.');return;}
   const controller=new AbortController();uploadAbort.current=controller;setUploading(true);setError('');
   try {
    const record=await api.upload(pdf.file,controller.signal);
    if(record.status!=='ready'||!record.document_id)throw new Error('Backend has not returned a ready document. Try again.');
-   setPdf(p=>p?{...p,record}:p);
-  }catch(e){setError(controller.signal.aborted?'Upload cancelled.':e.message||'Could not index PDF.');}
+   const indexed={file:pdf.file,record};
+   setPdf(indexed);setIndexedDocs(old=>[...old,indexed]);setAgentDocIds(old=>[...new Set([...old,record.document_id])]);
+  }catch(e){setError(controller.signal.aborted?'Upload cancelled.':e.message||'Could not index document.');}
   finally{setUploading(false);uploadAbort.current=null;}
+ }
+ function removeIndexed(id){
+  if(busy||uploading)return;
+  setIndexedDocs(old=>old.filter(d=>d.record.document_id!==id));
+  setAgentDocIds(old=>old.filter(x=>x!==id));
+  if(pdf?.record?.document_id===id)setPdf(null);
+ }
+ function toggleAgentDoc(id){
+  setAgentDocIds(ids=>ids.includes(id)?ids.filter(x=>x!==id):[...ids,id]);
  }
  async function submit(event){
   event?.preventDefault?.();const prompt=draft.trim();
   if(!prompt||busy||uploading)return;
   if(!canRun){setError('Select a compatible ready model. Check the backend connection in Settings.');return;}
-  if(mode==='documents'&&!pdf?.record){setError('Upload and index a PDF first.');return;}
+  if(mode==='documents'&&!pdf?.record){setError('Upload and index a document first.');return;}
   if(mode==='vision'&&!image?.file){setError('Attach an image first.');return;}
   setPending(prompt);setBusy(true);setError('');
   const controller=new AbortController(); taskAbort.current=controller;
@@ -151,9 +166,9 @@ function App() {
    if(mode==='chat')result=await api.chat(prompt,model,current.messages.filter(m=>!m.fixture).map(m=>({role:m.role,content:m.content})),signal);
    if(mode==='documents')result=await api.query(pdf.record.document_id,prompt,model,signal);
    if(mode==='vision')result=await api.analyze(image.file,prompt,model,signal);
-   if(mode==='agents')result=await api.runAgent(prompt,model,pdf?.record?[pdf.record.document_id]:[],signal,outputFormat||undefined);
+   if(mode==='agents')result=await api.runAgent(prompt,model,agentDocIds,signal,outputFormat||undefined);
    if(typeof result?.response!=='string')throw new Error('Backend response is missing the response field.');
-   const user={id:uid(),role:'user',content:prompt,fixture:mock,attachment:mode==='documents'?pdf.file.name:mode==='vision'?image.file.name:undefined};
+   const user={id:uid(),role:'user',content:prompt,fixture:mock,attachment:mode==='documents'?pdf.file.name:mode==='vision'?image.file.name:mode==='agents'&&agentDocIds.length?agentDocIds.length+' indexed document'+(agentDocIds.length===1?'':'s'):undefined};
    const assistant={id:uid(),role:'assistant',content:result.response,fixture:mock,model:result.model||model,sources:result.sources,steps:result.steps,artifacts:result.artifacts,status:result.status,duration:result.duration_ms};
    setSessions(old=>old.map(s=>s.id===activeId?{...s,title:s.messages.length?s.title:prompt.slice(0,48),updated:Date.now(),messages:[...s.messages,user,assistant]}:s));
    setDraft('');
@@ -219,7 +234,7 @@ function App() {
       <p className="privacy-note">In live mode, messages and selected uploads are sent to the configured backend. Its retention, encryption, authentication and actual model routing must be verified separately. Never submit confidential data to an untrusted endpoint.</p>
     </section>
     <section className="settings-card"><div className="section-heading"><div className="section-icon"><I component={Activity}/></div><div><h2>Network audit evidence</h2><p>Inspect observed traffic and local execution scope.</p></div><button className="text-btn" onClick={refreshAudit} disabled={auditLoading}><I component={RefreshCw} className={auditLoading?'spin':''} size={15}/> Refresh</button></div>
-      {audit?<><div className="privacy-grid"><Info title="Outbound requests observed" value={audit.observed_outbound_requests==null?'Unavailable':String(audit.observed_outbound_requests)} icon={Activity}/><Info title="Blocked outbound attempts" value={audit.blocked_outbound_requests==null?'Unavailable':String(audit.blocked_outbound_requests)} icon={Shield}/><Info title="Evidence scope" value={audit.scope||'Unspecified'} icon={ScanEye}/><Info title="Verification" value={audit.verified===true&&audit.observed_outbound_requests===0?'Backend reports verified':'Unverified'} icon={ShieldCheck}/></div><p className="privacy-note">Source: {audit.source||'Unspecified'}. {audit.limitations||'Independently verify monitoring scope and enforcement.'}</p>{Array.isArray(audit.events)&&audit.events.length>0&&<div className="audit-events">{audit.events.slice(-20).reverse().map((e,i)=><div className="audit-event" key={i}><span className="mini-tag">{e.disposition||'unknown'}</span><div><strong>{e.action||'Network event'}</strong><small>{e.destination||'Unknown destination'} · {e.timestamp||''}</small></div></div>)}</div>}</>:<p className="privacy-note">{auditLoading?'Retrieving audit evidence…':auditError} No air-gap claim is made without verified network evidence.</p>}</section>
+      {audit?<><div className="privacy-grid"><Info title="Outbound requests observed" value={audit.observed_outbound_requests==null?'Unavailable':String(audit.observed_outbound_requests)} icon={Activity}/><Info title="Blocked outbound attempts" value={audit.blocked_outbound_requests==null?'Unavailable':String(audit.blocked_outbound_requests)} icon={Shield}/><Info title="Evidence scope" value={audit.scope||'Unspecified'} icon={ScanEye}/><Info title="Verification" value={audit.verified===true&&audit.observed_outbound_requests===0?'Backend reports verified':'Unverified'} icon={ShieldCheck}/></div><p className="privacy-note">Source: {audit.source||'Unspecified'}. {audit.limitations||'Independently verify monitoring scope and enforcement.'}</p>{Array.isArray(audit.events)&&audit.events.length>0&&<div className="audit-events">{audit.events.slice(0,20).map((e,i)=><div className="audit-event" key={i}><span className="mini-tag">{e.disposition||'unknown'}</span><div><strong>{e.action||'Network event'}</strong><small>{e.destination||'Unknown destination'} · {e.timestamp||''}</small></div></div>)}</div>}</>:<p className="privacy-note">{auditLoading?'Retrieving audit evidence…':auditError} No air-gap claim is made without verified network evidence.</p>}</section>
     <section className="settings-card"><div className="section-heading"><div className="section-icon"><I component={Settings}/></div><div><h2>Interface preferences</h2><p>Appearance and explicit design-preview mode.</p></div></div>
      <div className="setting-row"><div><strong>Dark appearance</strong><p>Save your theme locally on this device.</p></div><Toggle enabled={dark} label="Dark appearance" onClick={()=>setDark(d=>!d)}/></div>
      <div className="setting-row"><div><strong>UI preview mode</strong><p>Use labeled fixed fixtures. Switching clears the current session history and attachments.</p></div><Toggle enabled={mock} label="UI preview mode" disabled={busy||uploading} onClick={()=>changeMock(!mock)}/></div>
@@ -246,8 +261,8 @@ function App() {
         {isAttached&&<div className="attachment-chip"><I component={mode==='documents'?FileText:ImageIcon} size={16}/><span>{isAttached.file.name}</span><span className="muted">{mode==='documents'?(isAttached.record?(mock?'Fixture':'Indexed'):'Not indexed'):'Preview'}</span><button type="button" disabled={busy||uploading} onClick={()=>mode==='documents'?setPdf(null):setImage(null)} aria-label="Remove attachment"><I component={X} size={13}/></button></div>}
         <textarea ref={inputRef} aria-label="Message" value={draft} rows={2} disabled={busy} onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();submit();}}} placeholder={currentMode.placeholder}/>
         <div className="composer-actions"><div className="composer-tools">
-          <input ref={fileInput} className="sr-only" type="file" accept={mode==='vision'?'image/png,image/jpeg,image/webp':'application/pdf'} onChange={e=>{if(e.target.files?.[0])chooseFile(e.target.files[0]);e.target.value=''}}/>
-          {(mode==='documents'||mode==='vision')?<button type="button" className="tool-btn" disabled={busy||uploading} onClick={()=>fileInput.current?.click()}><I component={Upload} size={16}/> Attach {mode==='documents'?'PDF':'image'}</button>:<button type="button" className="tool-btn" onClick={()=>selectMode('documents')} disabled={busy}><I component={Plus} size={16}/> Add context</button>}
+          <input ref={fileInput} className="sr-only" type="file" accept={mode==='vision'?VISION_ACCEPT:DOCUMENT_ACCEPT} onChange={e=>{if(e.target.files?.[0])chooseFile(e.target.files[0]);e.target.value=''}}/>
+          {(mode==='documents'||mode==='vision')?<button type="button" className="tool-btn" disabled={busy||uploading} onClick={()=>fileInput.current?.click()}><I component={Upload} size={16}/> Attach {mode==='documents'?'document':'image'}</button>:<button type="button" className="tool-btn" onClick={()=>selectMode('documents')} disabled={busy}><I component={Plus} size={16}/> Add context</button>}
           <span className="tool-divider"/><span className="composer-mode"><I component={currentMode.icon} size={15}/> {currentMode.label}</span>
         </div>
         {busy?<button type="button" className="send-button stop" onClick={()=>taskAbort.current?.abort(new Error('Cancelled'))} title="Cancel request" aria-label="Cancel request"><I component={Square} size={16}/></button>:<button className="send-button" type="submit" disabled={!draft.trim()||uploading} title="Send" aria-label="Send message"><I component={ArrowUp} size={22}/></button>}
@@ -260,15 +275,18 @@ function App() {
     {sidePanel&&showContext&&<aside className="context-panel">
       <div className="context-heading"><div><span className="eyebrow">CONTEXT</span><h2>{mode==='documents'?'Document library':mode==='vision'?'Image workspace':'Execution trace'}</h2></div><button className="icon-btn" aria-label="Close context" onClick={()=>setShowContext(false)}><I component={X} size={17}/></button></div>
       {mode==='documents'&&<>
-       <DropZone type="PDF" disabled={busy||uploading} description="PDF up to 20 MB" onClick={()=>fileInput.current?.click()} onDrop={f=>chooseFile(f,'documents')}/>
-       {pdf&&<div className="asset-card"><div className="asset-title"><div className="section-icon"><I component={FileText}/></div><div><strong>{pdf.file.name}</strong><span>{humanSize(pdf.file.size)}</span></div><button className="icon-btn" aria-label="Remove PDF" disabled={busy||uploading} onClick={()=>setPdf(null)}><I component={X} size={16}/></button></div>
-       {pdfUrl&&<object className="pdf-preview" data={pdfUrl+'#toolbar=0&navpanes=0'} type="application/pdf" aria-label="PDF preview"><a href={pdfUrl} target="_blank" rel="noreferrer">Open PDF preview</a></object>}
+       <DropZone type="document" disabled={busy||uploading} description="PDF, DOCX, XLSX, CSV, TXT, MD, PNG, JPG · 25 MB" onClick={()=>fileInput.current?.click()} onDrop={f=>chooseFile(f,'documents')}/>
+       {pdf&&<div className="asset-card"><div className="asset-title"><div className="section-icon"><I component={FileText}/></div><div><strong>{pdf.file.name}</strong><span>{humanSize(pdf.file.size)}</span></div><button className="icon-btn" aria-label="Clear selected document" disabled={busy||uploading} onClick={()=>setPdf(null)}><I component={X} size={16}/></button></div>
+       {pdfUrl&&pdfIsPdf&&<object className="pdf-preview" data={pdfUrl+'#toolbar=0&navpanes=0'} type="application/pdf" aria-label="PDF preview"><a href={pdfUrl} target="_blank" rel="noreferrer">Open PDF preview</a></object>}
+       {pdfUrl&&pdfIsImage&&<img className="image-preview" src={pdfUrl} alt="Selected document scan"/>}
+       {pdfUrl&&!pdfIsPdf&&!pdfIsImage&&<p className="file-preview-note">File selected. Indexing extracts its readable content; inline preview is available for PDFs and images.</p>}
        {pdf.record?<div className="index-info"><span className="mini-tag green"><I component={Check} size={14}/>{mock?'Fixture ready':'Indexed'}</span><span>{pdf.record.pages??'—'} pages · {pdf.record.chunks??'—'} chunks</span></div>:<button className="primary-btn full" onClick={uploadPdf} disabled={uploading||busy}>{uploading?<><I component={RefreshCw} className="spin" size={16}/> Indexing…</>:<><I component={Upload} size={16}/> Upload & index</>}</button>}
        {uploading&&<button className="text-btn full" onClick={()=>uploadAbort.current?.abort(new Error('Cancelled'))}>Cancel upload</button>}</div>}
+       {indexedDocs.length>0&&<div className="context-info"><I component={FolderOpen}/><strong>Indexed files ({indexedDocs.length})</strong><div className="indexed-list">{indexedDocs.map(d=><div key={d.record.document_id} className={'indexed-row '+(pdf?.record?.document_id===d.record.document_id?'selected':'')}><button type="button" className="indexed-name" disabled={busy||uploading} title={d.file.name} onClick={()=>setPdf(d)}><I component={FileText} size={15}/><span>{d.file.name}</span></button><button type="button" className="icon-btn" aria-label={'Remove indexed '+d.file.name} disabled={busy||uploading} onClick={()=>removeIndexed(d.record.document_id)}><I component={X} size={13}/></button></div>)}</div><p>Removing a file here detaches it from this workspace; backend storage is unchanged.</p></div>}
        <div className="context-info"><I component={BookOpen}/><strong>Grounded retrieval</strong><p>Page references appear below the answer when the backend returns sources.</p></div>
       </>}
       {mode==='vision'&&<>
-       <DropZone type="image" disabled={busy} description="PNG, JPG, WebP up to 10 MB" onClick={()=>fileInput.current?.click()} onDrop={f=>chooseFile(f,'vision')}/>
+       <DropZone type="image" disabled={busy} description="PNG, JPG up to 10 MB" onClick={()=>fileInput.current?.click()} onDrop={f=>chooseFile(f,'vision')}/>
        {image&&<div className="asset-card"><div className="asset-title"><div className="section-icon"><I component={ImageIcon}/></div><div><strong>{image.file.name}</strong><span>{humanSize(image.file.size)}</span></div><button className="icon-btn" aria-label="Remove image" disabled={busy} onClick={()=>setImage(null)}><I component={X} size={16}/></button></div>{imageUrl&&<img className="image-preview" src={imageUrl} alt="Selected image"/>}</div>}
        <div className="context-info"><I component={ScanEye}/><strong>Multimodal model required</strong><p>Only models reported as vision-capable appear in the model selector.</p></div>
       </>}
@@ -277,8 +295,8 @@ function App() {
        {busy&&<div className="progress-line"><i/></div>}
        <div className="trace-list">{trace.map((step,i)=><div className="trace-step" key={i}><span className={'trace-dot '+step.status}>{step.status==='completed'?<I component={Check} size={13}/>:step.status==='failed'?<I component={X} size={13}/>:<I component={Clock3} size={13}/>}</span><div><strong>{step.name}</strong><span className="step-status">{step.status}</span><p>{step.detail}</p></div></div>)}</div>
        {!trace.length&&!busy&&<div className="context-info"><I component={Workflow}/><strong>Real execution trace</strong><p>Steps will appear here when the backend returns its actual execution results.</p></div>}
-       <div className="context-info"><I component={FolderOpen}/><strong>Deliverable format</strong><p>Request a concrete output file. The backend must generate the selected format.</p><select aria-label="Agent deliverable format" className="format-select" value={outputFormat} onChange={e=>setOutputFormat(e.target.value)} disabled={busy}><option value="">Automatic / backend decides</option><option value="docx">Word document (.docx)</option><option value="pptx">PowerPoint (.pptx)</option><option value="xlsx">Excel workbook (.xlsx)</option><option value="code">Verified code</option><option value="text">Text</option></select></div>
-       <div className="context-info"><I component={FileText}/><strong>Document context</strong><p>{pdf?.record?(mock?'Fixture: ':'Indexed: ')+pdf.file.name:'No indexed document attached. Use Documents to add context.'}</p>{!pdf?.record&&<button className="text-btn" onClick={()=>selectMode('documents')} disabled={busy}>Open documents <I component={ArrowRight} size={14}/></button>}</div>
+       <div className="context-info"><I component={FolderOpen}/><strong>Deliverable format</strong><p>Request a concrete output file. The backend must generate the selected format.</p><select aria-label="Agent deliverable format" className="format-select" value={outputFormat} onChange={e=>setOutputFormat(e.target.value)} disabled={busy}><option value="">Automatic / backend decides</option><option value="docx">Word document (.docx)</option><option value="pptx">PowerPoint (.pptx)</option><option value="xlsx">Excel workbook (.xlsx)</option><option value="code">Code (sandbox required)</option><option value="text">Text</option></select></div>
+       <div className="context-info"><I component={FileText}/><strong>Document context ({agentDocIds.length} selected)</strong>{indexedDocs.length?<div className="indexed-list">{indexedDocs.map(d=><label className="indexed-check" key={d.record.document_id}><input type="checkbox" checked={agentDocIds.includes(d.record.document_id)} disabled={busy} onChange={()=>toggleAgentDoc(d.record.document_id)}/><span title={d.file.name}>{d.file.name}</span></label>)}</div>:<p>No indexed documents. Add an SOP, spreadsheet or scan to give the agent context.</p>}<button className="text-btn" onClick={()=>selectMode('documents')} disabled={busy}>Open documents <I component={ArrowRight} size={14}/></button></div>
       </>}
       <div className="context-bottom"><I component={Shield} size={15}/><span>{mock?'No data processing in preview.':'Files are sent only on explicit upload or analysis.'}</span></div>
     </aside>}

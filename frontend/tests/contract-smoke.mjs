@@ -1,0 +1,41 @@
+// Run only against the explicitly started CI fixture FastAPI server.
+// This exercises the real HTTP routing, parsing, document store and artifact generator, not model inference.
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {createApi} from '../src/api.js';
+
+const api=createApi('http://127.0.0.1:8000');
+const sample=async (name,type)=>new File([await readFile(new URL('../../backend/samples/'+name,import.meta.url))],name,{type});
+const health=await api.health();
+assert.equal(health.status,'ok');
+assert.equal(health.model_ready,true);
+assert.equal(health.local,true);
+const models=await api.models();
+assert.ok(models.models.some(m=>m.id==='auto'&&m.capabilities.includes('agents')));
+const chat=await api.chat('Explain gravity','auto',[]);
+assert.match(chat.response,/CI fixture response/);
+const pdf=await api.upload(await sample('purchase_sop.pdf','application/pdf'));
+assert.equal(pdf.status,'ready');
+assert.ok(pdf.document_id&&pdf.pages>0);
+const query=await api.query(pdf.document_id,'Which approvals are needed?','auto');
+assert.match(query.response,/CI fixture response/);
+assert.ok(query.sources.length>0&&query.sources.every(s=>s.page>=1&&typeof s.snippet==='string'));
+const sheet=await api.upload(await sample('vendor_bids.xlsx','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'));
+assert.equal(sheet.status,'ready');
+assert.notEqual(sheet.document_id,pdf.document_id);
+const vision=await api.analyze(await sample('pressure_gauge.png','image/png'),'Read gauge','auto');
+assert.match(vision.response,/CI fixture response/);
+const agent=await api.runAgent('Write a test note','auto',[],undefined,'docx');
+assert.equal(agent.status,'completed',JSON.stringify(agent));
+assert.ok(agent.steps.some(x=>x.status==='completed'));
+assert.equal(agent.artifacts.length,1);
+const artifact=agent.artifacts[0];
+assert.match(artifact.filename,/\.docx$/);
+const blob=await api.artifact(artifact.id);
+assert.equal(blob.size,artifact.size_bytes);
+assert.equal(new Uint8Array(await blob.arrayBuffer()).slice(0,2).join(','),'80,75');
+const audit=await api.audit();
+assert.equal(audit.verified,false);
+assert.equal(typeof audit.observed_outbound_requests,'number');
+await assert.rejects(api.artifact('not-a-real-artifact'),/404/);
+console.log('PASS: health, models, chat, PDF retrieval, Excel indexing, vision, agent, real DOCX download, audit/error handling. CI uses stand-in model transport only.');

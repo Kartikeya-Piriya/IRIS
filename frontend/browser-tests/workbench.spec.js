@@ -53,6 +53,9 @@ test('document, vision and agent workflows in explicit preview',async({page})=>{
   await page.getByRole('button',{name:'Send message'}).click();
   await expect(page.getByText('UI preview only.',{exact:true})).toBeVisible();
   await page.screenshot({path:shots+'/05-documents.png'});
+  await page.locator('input[type=file]').setInputFiles({name:'bids.csv',mimeType:'text/csv',buffer:Buffer.from('vendor,price\nA,100')});
+  await page.getByRole('button',{name:'Upload & index'}).click();
+  await expect(page.getByText('Indexed files (2)')).toBeVisible();
   await page.getByRole('button',{name:'Vision',exact:true}).click();
   await page.locator('input[type=file]').setInputFiles({name:'sample.png',mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j6zQAAAAASUVORK5CYII=','base64')});
   await expect(page.getByAltText('Selected image')).toBeVisible();
@@ -61,6 +64,10 @@ test('document, vision and agent workflows in explicit preview',async({page})=>{
   await page.getByRole('button',{name:'Send message'}).click();
   await expect(page.getByText('UI preview only.',{exact:true})).toBeVisible();
   await page.getByRole('button',{name:'Agents',exact:true}).click();
+  await expect(page.getByText('Document context (2 selected)')).toBeVisible();
+  await page.getByRole('checkbox',{name:'bids.csv'}).uncheck();
+  await expect(page.getByText('Document context (1 selected)')).toBeVisible();
+  await page.getByRole('checkbox',{name:'bids.csv'}).check();
   await page.getByLabel('Agent deliverable format').selectOption('docx');
   await page.getByRole('textbox',{name:'Message'}).fill('Prepare approval note');
   await page.getByRole('button',{name:'Send message'}).click();
