@@ -53,8 +53,9 @@ Do not install `uvicorn[standard]`. Its faster event loop opens connections in a
 
 The nine endpoints follow `API_CONTRACT.md` in the main folder of the repo. A few details it leaves open:
 
-- **Files:** upload also takes `.docx .xlsx .csv .txt .md .png .jpg`, up to 25 MB. The agent ranks bids from a spreadsheet, or from a table in a Word file, scanned PDF or image. A table in a PDF with selectable text is not recognised yet, so use the spreadsheet or a scan for that. Files without pages report page 1.
-- **Agent with several files:** the endpoint takes many `document_ids`, but the current frontend sends only the last indexed one. Until that changes, put everything in one PDF, as in `samples/bid_pack.pdf`.
+- **Files:** PDF, Word, Excel, PowerPoint, CSV, HTML, images and any plain text or code file, up to 25 MB. On a Mac also `.doc`, `.rtf`, `.odt` and iPhone photos (`.heic`). Programs, archives, sound and video are refused. The agent ranks bids from a spreadsheet, or from a table in a Word file, PowerPoint, web page, scanned PDF or image. A table in a PDF with selectable text is not recognised yet, so use the spreadsheet or a scan for that. Files without pages report page 1.
+- **General questions:** "explain this" or "summarise the key points" reads pieces spread across the whole document. A specific question is searched.
+- **Agent with several files:** the endpoint takes many `document_ids`. `samples/purchase_sop.docx` with `samples/vendor_bids.xlsx` is the most reliable demo. On a Mac, `samples/bid_pack.pdf` holds everything in one scan.
 - **Agent:** one task at a time (a second gets error 409). It answers when the whole task is done, which takes 1 to 2 minutes here, so the frontend must not time out early. If a task fails, `status` is `"failed"`, `response` says why, and `steps` shows what was tried.
 - **Auto:** `"model": "auto"` sends code to the code model, images to the vision model and the rest to the main model.
 - **Audit:** `verified` is always `false`. IRIS watches its connections, which is strong evidence but not proof of isolation.
@@ -88,7 +89,7 @@ It creates sample files in `samples/`. All names and figures in them are invente
 | `agents/` | The agent loop, its allowed tools, the code sandbox, and the Office file makers |
 | `telemetry.py` | Blocks and records network connections |
 
-**The agent** picks from a fixed list of nine tools in `agents/tools.py` and cannot do anything else. It must read every attached file before it writes one. Numbers that are not in your files or in a calculation are sent back to be fixed, and any that remain are listed for you in the final answer. Each finished file is opened again to check it.
+**The agent** picks from a fixed list of nine tools in `agents/tools.py` and cannot do anything else. It must read every attached file before it writes one. Numbers that are not in your files or in a calculation are sent back to be fixed, and any that remain are listed for you in the final answer. Claims such as "the highest score" are checked against the ranking table in the same way. Each finished file is opened again to check it.
 
 **The zero-internet proof** has two layers. The guard stops the Python process from connecting to, or looking up, any other computer. The watcher asks the operating system every two seconds what connections IRIS and Ollama have open. Both feed `/api/audit`. A connection shorter than that could be missed, so for the strongest proof also turn Wi-Fi off during the demo.
 

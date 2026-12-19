@@ -1,323 +1,454 @@
-import React, {useEffect,useMemo,useRef,useState} from 'react';
-import ReactMarkdown from 'react-markdown';
-import {Activity,ArrowDown,ArrowLeft,ArrowRight,ArrowUp,BookOpen,Bot,Check,ChevronDown,ChevronRight,CircleAlert,Clock3,Command,Copy,Cpu,Download,FileText,FolderOpen,History,Image as ImageIcon,LockKeyhole,Menu,MessageSquare,Moon,PanelRight,Plus,RefreshCw,ScanEye,Settings,Shield,ShieldCheck,Square,Sun,Upload,WifiOff,Workflow,X} from 'lucide-react';
-import {createApi,DEFAULT_BASE,normalizeBase,validateFile,DOCUMENT_ACCEPT,VISION_ACCEPT} from './api.js';
-import {mockApi,mockModels} from './mock.js';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowUp, FileText, FolderOpen, History, Image as ImageIcon, MessageSquare, Moon, Plus, RefreshCw, Settings, Square, Sun, Workflow, X } from 'lucide-react';
+import { createApi, DEFAULT_BASE, normalizeBase, validateFile, DOCUMENT_ACCEPT, VISION_ACCEPT } from './api.js';
+import { mockApi } from './mock.js';
+import { FORMATS, WORKSPACES } from './content.js';
+import { Orb } from './Orb.jsx';
+import { AddFiles, clock, Entry, FileRow, Proof, size, Starters, Steps, Switch, Working } from './parts.jsx';
 
 const PUBLIC_PREVIEW = import.meta.env.VITE_PUBLIC_PREVIEW === 'true';
-const LOGO_URL = import.meta.env.BASE_URL + 'iris.svg';
-const modes = [
-  {id:'chat',label:'Conversation',icon:MessageSquare,desc:'Ask, reason and create',title:'Your intelligence, in your control.',subtitle:'Think through complex questions, write, and explore ideas with your selected model.',placeholder:'Ask IRIS anything...',suggestions:['Explain a complex topic simply','Help me plan a project','Draft a professional email']},
-  {id:'documents',label:'Documents',icon:FileText,desc:'Grounded answers from files',title:'Bring your documents to life.',subtitle:'Index PDFs, spreadsheets, SOPs and scans. Ask questions grounded in the selected document.',placeholder:'Ask a question about your document...',suggestions:['Summarize the key points','What are the main findings?','Extract the action items']},
-  {id:'vision',label:'Vision',icon:ScanEye,desc:'Understand images',title:'See more than pixels.',subtitle:'Attach an image and explore it using a compatible local multimodal model.',placeholder:'What would you like to know about this image?',suggestions:['Describe this image','Explain what is happening','Find the important details']},
-  {id:'agents',label:'Agents',icon:Workflow,desc:'Plan and execute tasks',title:'Turn intent into action.',subtitle:'Give IRIS a goal and review the execution trace returned by your local agent.',placeholder:'Describe a task for your agent...',suggestions:['Create an action plan','Extract tasks from my document','Research this workspace context']}
-];
+const ICONS = { chat: MessageSquare, documents: FileText, vision: ImageIcon, agents: Workflow };
+const MOST_FILES = 20, WIDE = 1100;
 const uid = () => globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2);
-const newSession = (mode='chat') => ({id:uid(),title:'New '+(mode==='chat'?'conversation':mode),mode,messages:[],updated:Date.now()});
-const humanSize = n => n < 1048576 ? Math.max(1,Math.round(n/1024))+' KB' : (n/1048576).toFixed(1)+' MB';
-const modelCapability = {chat:'chat',documents:'documents',vision:'vision',agents:'agents'};
-function I({component:Icon,size=18,...props}) { return <Icon size={size} strokeWidth={1.7} {...props}/> }
-function Logo({small=false}) { return <div className={'brand '+(small?'small':'')}><img src={LOGO_URL} alt="" /><span>IRIS<small> SOVEREIGN</small></span></div> }
-function Status({mock,health,connected}) {
-  const state = mock?'preview':connected&&health?.model_ready?'ready':connected?'degraded':'offline';
-  return <span className={'status-pill '+state}><span className="status-dot"/>{mock?'UI preview':state==='ready'?'Model ready':state==='degraded'?'Runtime unavailable':'Disconnected'}</span>
-}
-function App() {
- const first = useMemo(()=>newSession(),[]);
- const [sessions,setSessions]=useState([first]);
- const [activeId,setActiveId]=useState(first.id);
- const [mode,setMode]=useState('chat');
- const [dark,setDark]=useState(()=>window.localStorage.getItem('iris-theme')!=='light');
- const [mock,setMock]=useState(PUBLIC_PREVIEW);
- const [base,setBase]=useState(DEFAULT_BASE);
- const [baseDraft,setBaseDraft]=useState(DEFAULT_BASE);
- const [settingsError,setSettingsError]=useState('');
- const [health,setHealth]=useState(null);
- const [models,setModels]=useState([]);
- const [connected,setConnected]=useState(false);
- const [checking,setChecking]=useState(false);
- const [model,setModel]=useState('');
- const [draft,setDraft]=useState('');
- const [busy,setBusy]=useState(false);
- const [pending,setPending]=useState(null);
- const [error,setError]=useState('');
- const [pdf,setPdf]=useState(null);
- const [indexedDocs,setIndexedDocs]=useState([]);
- const [agentDocIds,setAgentDocIds]=useState([]);
- const [image,setImage]=useState(null);
- const [uploading,setUploading]=useState(false);
- const [outputFormat,setOutputFormat]=useState('');
- const [audit,setAudit]=useState(null);
- const [auditError,setAuditError]=useState('Audit evidence has not been retrieved.');
- const [auditLoading,setAuditLoading]=useState(false);
- const [downloadId,setDownloadId]=useState('');
- const [showSidebar,setShowSidebar]=useState(false);
- const [showContext,setShowContext]=useState(true);
- const [copied,setCopied]=useState('');
- const [refresh,setRefresh]=useState(0);
- const taskAbort=useRef(null), uploadAbort=useRef(null), inputRef=useRef(null), scrollRef=useRef(null), fileInput=useRef(null);
- const imageUrl = useObjectUrl(image?.file);
- const pdfUrl = useObjectUrl(pdf?.file);
- const pdfIsPdf = /\.pdf$/i.test(pdf?.file?.name||'');
- const pdfIsImage = /\.(png|jpe?g)$/i.test(pdf?.file?.name||'');
- const api=useMemo(()=>mock?mockApi:createApi(base),[mock,base]);
- const current=sessions.find(s=>s.id===activeId)||first;
- const currentMode=modes.find(m=>m.id===mode)||modes[0];
- const eligibleModels=(mock?mockModels:models).filter(m=>m.ready && m.capabilities?.includes(modelCapability[mode==='settings'?'chat':mode]));
- const selected=eligibleModels.find(m=>m.id===model);
- const canRun=!!selected && (mock || (connected&&health?.model_ready));
- const lastAssistant=[...current.messages].reverse().find(m=>m.role==='assistant');
- const trace=mode==='agents'?lastAssistant?.steps||[]:[];
- useEffect(()=>{document.documentElement.dataset.theme=dark?'dark':'light';window.localStorage.setItem('iris-theme',dark?'dark':'light')},[dark]);
- useEffect(()=>{
-  const controller=new AbortController(); let active=true;
-  async function poll() {
-   setChecking(true);
-   try {
-    const h=await api.health(controller.signal);
-    if(!active) return;
-    setHealth(h);setConnected(!mock);
-    const m=await api.models(controller.signal);
-    if(active)setModels(Array.isArray(m.models)?m.models:[]);
-   } catch(e){if(active){setHealth(null);setConnected(false);setModels([]);}}
-   finally {if(active)setChecking(false);}
+const newSession = mode => ({ id: uid(), mode, title: '', entries: [] });
+
+export default function App() {
+  const [sessions, setSessions] = useState(() => [newSession('chat')]);
+  const [activeId, setActiveId] = useState(sessions[0].id);
+  const [settings, setSettings] = useState(false);
+  const [drafts, setDrafts] = useState({});
+  const [dark, setDark] = useState(() => localStorage.getItem('iris-theme') !== 'light');
+  const [preview, setPreview] = useState(PUBLIC_PREVIEW);
+  const [base, setBase] = useState(DEFAULT_BASE);
+  const [link, setLink] = useState({ checked: false, connected: false, health: null, models: [], audit: null });
+  const [model, setModel] = useState('');
+  const [files, setFiles] = useState([]);        // { id, file, state: waiting | reading | ready | failed, record, error }
+  const [askingId, setAskingId] = useState(null); // the file Documents asks about
+  const [leftOut, setLeftOut] = useState([]);     // files the agent should not use
+  const [image, setImage] = useState(null);
+  const [format, setFormat] = useState('');
+  const [job, setJob] = useState(null);           // the request in progress: { sessionId, mode, text, files, phase, started }
+  const [problem, setProblem] = useState('');
+  const [downloading, setDownloading] = useState('');
+  const [menu, setMenu] = useState(false);       // the list of this visit's sessions
+  const [typing, setTyping] = useState(false);
+  const [panel, setPanel] = useState(() => window.innerWidth > WIDE);
+  const [dropping, setDropping] = useState(false);
+  const [poll, setPoll] = useState(0);
+  const [answers, setAnswers] = useState(0);       // counts finished answers, so the orb can pulse
+
+  const inputRef = useRef(null), gaze = useRef({ x: 0, y: 0 }), fileInput = useRef(null), endRef = useRef(null);
+  const stopper = useRef(null), queue = useRef(Promise.resolve()), reads = useRef(new Map()), readStops = useRef(new Map());
+
+  const api = useMemo(() => (preview ? mockApi : createApi(base)), [preview, base]);
+  const session = sessions.find(s => s.id === activeId) || sessions[0];
+  const mode = session.mode;
+  const workspace = WORKSPACES.find(w => w.id === mode);
+  const draft = drafts[session.id] || '';
+  const { connected, health, models, audit } = link;
+  const usable = models.filter(m => m.ready && m.capabilities?.includes(workspace.capability));
+  const canRun = usable.some(m => m.id === model) && (preview || (connected && health?.model_ready));
+  const asking = files.find(f => f.id === askingId);
+  const forAgent = files.filter(f => !leftOut.includes(f.id));
+  const working = job?.sessionId === session.id;
+  const lastSteps = session.entries.at(-1)?.answer.steps || [];
+  const hasPanel = mode !== 'chat' && !settings;
+  const connection = preview ? 'preview' : !link.checked ? 'checking' : !connected ? 'offline' : health?.model_ready ? 'ready' : 'degraded';
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    localStorage.setItem('iris-theme', dark ? 'dark' : 'light');
+  }, [dark]);
+
+  useEffect(() => {
+    const control = new AbortController();
+    let active = true;
+    async function check() {
+      try {
+        const health = await api.health(control.signal);
+        const [models, audit] = await Promise.all([
+          api.models(control.signal).then(m => (Array.isArray(m.models) ? m.models : []), () => []),
+          api.audit(control.signal).then(a => (a && typeof a === 'object' ? a : null), () => null),
+        ]);
+        if (active) setLink({ checked: true, connected: !preview, health, models, audit });
+      } catch {
+        if (active) setLink({ checked: true, connected: false, health: null, models: [], audit: null });
+      }
+    }
+    check();
+    const timer = setInterval(check, 15000);
+    return () => { active = false; control.abort(); clearInterval(timer); };
+  }, [api, preview, poll]);
+
+  useEffect(() => { if (!usable.some(m => m.id === model)) setModel(usable[0]?.id || ''); }, [mode, models, model]);
+  useEffect(() => { if (session.entries.length || working) endRef.current?.scrollIntoView({ block: 'end' }); }, [session.id, session.entries.length, working]);
+  useEffect(() => {
+    const onKey = e => {
+      if ((e.metaKey || e.ctrlKey) && e.key === 'k') { e.preventDefault(); inputRef.current?.focus(); }
+      if (e.key === 'Escape') setMenu(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  // The orb leans towards the pointer
+  const lean = e => { gaze.current = { x: (e.clientX / window.innerWidth - 0.5) * 2, y: (e.clientY / window.innerHeight - 0.5) * 2 }; };
+  const setDraft = text => setDrafts(d => ({ ...d, [session.id]: text }));
+  const patchFile = (id, change) => setFiles(list => list.map(f => (f.id === id ? { ...f, ...change } : f)));
+
+  // Moving around
+
+  function show(s) { setActiveId(s.id); setSettings(false); setMenu(false); setProblem(''); }
+  function start(nextMode = mode) {
+    const empty = sessions.find(s => s.mode === nextMode && !s.entries.length && s.id !== job?.sessionId);
+    const s = empty || newSession(nextMode);
+    if (!empty) setSessions(list => [s, ...list]);
+    show(s);
+    setTimeout(() => inputRef.current?.focus());
   }
-  poll(); const interval=setInterval(poll,15000);
-  return ()=>{active=false;controller.abort();clearInterval(interval);};
- },[api,mock,refresh]);
- useEffect(()=>{
-  if(!eligibleModels.some(m=>m.id===model))setModel(eligibleModels[0]?.id||'');
- },[mode,models,mock,model]);
- useEffect(()=>{scrollRef.current?.scrollIntoView({block:'end',behavior:busy?'auto':'smooth'})},[current.messages.length,pending,busy]);
- useEffect(()=>()=>{taskAbort.current?.abort();uploadAbort.current?.abort()},[]);
- useEffect(()=>{
-  const key=e=>{if((e.metaKey||e.ctrlKey)&&e.key==='k'){e.preventDefault();inputRef.current?.focus()}};
-  window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key);
- },[]);
- function selectMode(next) {
-  if(busy||uploading)return;
-  setError('');setDraft('');setShowSidebar(false);
-  if(next==='settings'){setMode(next);setBaseDraft(base);return;}
-  if(next===mode)return;
-  const existing=sessions.find(s=>s.mode===next);
-  if(existing){setActiveId(existing.id);setMode(next)}else startSession(next);
- }
- function startSession(next=mode==='settings'?'chat':mode) {
-  if(busy||uploading)return;
-  const s=newSession(next);setSessions(x=>[s,...x]);setMode(next);setActiveId(s.id);setDraft('');setError('');setShowSidebar(false);
- }
- function activateSession(s){if(busy||uploading)return;setActiveId(s.id);setMode(s.mode);setError('');setDraft('');setShowSidebar(false)}
- function removeSession(id) {
-  if(busy||uploading)return;
-  const remaining=sessions.filter(s=>s.id!==id);
-  if(!remaining.length){const s=newSession();setSessions([s]);setActiveId(s.id);setMode(s.mode);}
-  else {setSessions(remaining);if(activeId===id){setActiveId(remaining[0].id);setMode(remaining[0].mode);}}
- }
- function changeMock(value) {
-  if(PUBLIC_PREVIEW||busy||uploading||value===mock)return;
-  // Keep fixture history separate from genuine inference.
-  setMock(value);setConnected(false);setHealth(null);setModels([]);setModel('');setPdf(null);setIndexedDocs([]);setAgentDocIds([]);setImage(null);setError('');
-  const s=newSession(mode==='settings'?'chat':mode);
-  setSessions([s]);setActiveId(s.id);setDraft('');setSettingsError('');
- }
- function saveBase(event) {
-  event.preventDefault();if(PUBLIC_PREVIEW)return;try{
-   const value=normalizeBase(baseDraft);if(value!==base){const s=newSession();setSessions([s]);setActiveId(s.id);setDraft('');setPdf(null);setIndexedDocs([]);setAgentDocIds([]);setImage(null);}setBase(value);setBaseDraft(value);setConnected(false);setHealth(null);setModels([]);setSettingsError('');setRefresh(x=>x+1);
-  }catch(e){setSettingsError(e.message)}
- }
- function chooseFile(file,kind=mode){
-  if(busy||uploading)return;
-  const type=kind==='vision'?'vision':'documents'; const problem=validateFile(file,type);
-  if(problem){setError(problem);return;}
-  setError('');
-  if(type==='documents')setPdf({file,record:null});else setImage({file});
- }
- async function uploadPdf(){
-  if(!pdf?.file||uploading||busy||pdf.record)return;
-  if(indexedDocs.length>=20){setError('Remove a document from the workspace before indexing another (20 maximum).');return;}
-  if(!mock&&!connected){setError('Connect the FastAPI backend before indexing a document.');return;}
-  const controller=new AbortController();uploadAbort.current=controller;setUploading(true);setError('');
-  try {
-   const record=await api.upload(pdf.file,controller.signal);
-   if(record.status!=='ready'||!record.document_id)throw new Error('Backend has not returned a ready document. Try again.');
-   const indexed={file:pdf.file,record};
-   setPdf(indexed);setIndexedDocs(old=>[...old,indexed]);setAgentDocIds(old=>[...new Set([...old,record.document_id])]);
-  }catch(e){setError(controller.signal.aborted?'Upload cancelled.':e.message||'Could not index document.');}
-  finally{setUploading(false);uploadAbort.current=null;}
- }
- function removeIndexed(id){
-  if(busy||uploading)return;
-  setIndexedDocs(old=>old.filter(d=>d.record.document_id!==id));
-  setAgentDocIds(old=>old.filter(x=>x!==id));
-  if(pdf?.record?.document_id===id)setPdf(null);
- }
- function toggleAgentDoc(id){
-  setAgentDocIds(ids=>ids.includes(id)?ids.filter(x=>x!==id):[...ids,id]);
- }
- async function submit(event){
-  event?.preventDefault?.();const prompt=draft.trim();
-  if(!prompt||busy||uploading)return;
-  if(!canRun){setError('Select a compatible ready model. Check the backend connection in Settings.');return;}
-  if(mode==='documents'&&!pdf?.record){setError('Upload and index a document first.');return;}
-  if(mode==='vision'&&!image?.file){setError('Attach an image first.');return;}
-  setPending(prompt);setBusy(true);setError('');
-  const controller=new AbortController(); taskAbort.current=controller;
-  try{
-   const signal=controller.signal;
-   let result;
-   if(mode==='chat')result=await api.chat(prompt,model,current.messages.filter(m=>!m.fixture).map(m=>({role:m.role,content:m.content})),signal);
-   if(mode==='documents')result=await api.query(pdf.record.document_id,prompt,model,signal);
-   if(mode==='vision')result=await api.analyze(image.file,prompt,model,signal);
-   if(mode==='agents')result=await api.runAgent(prompt,model,agentDocIds,signal,outputFormat||undefined);
-   if(typeof result?.response!=='string')throw new Error('Backend response is missing the response field.');
-   const user={id:uid(),role:'user',content:prompt,fixture:mock,attachment:mode==='documents'?pdf.file.name:mode==='vision'?image.file.name:mode==='agents'&&agentDocIds.length?agentDocIds.length+' indexed document'+(agentDocIds.length===1?'':'s'):undefined};
-   const assistant={id:uid(),role:'assistant',content:result.response,fixture:mock,model:result.model||model,sources:result.sources,steps:result.steps,artifacts:result.artifacts,status:result.status,duration:result.duration_ms};
-   setSessions(old=>old.map(s=>s.id===activeId?{...s,title:s.messages.length?s.title:prompt.slice(0,48),updated:Date.now(),messages:[...s.messages,user,assistant]}:s));
-   setDraft('');
-  }catch(e){setError(controller.signal.aborted?'Request cancelled. Backend execution may continue.':e.message||'Request failed.');}
-  finally{setPending(null);setBusy(false);taskAbort.current=null;}
- }
- async function copy(message){try{await navigator.clipboard.writeText(message.content);setCopied(message.id);setTimeout(()=>setCopied(''),1400);}catch{setError('Clipboard access is unavailable.')}}
- async function refreshAudit(){
-  if(mock){setAudit(null);setAuditError('Audit evidence is unavailable in preview mode.');return;}
-  setAuditLoading(true);setAuditError('');
-  try{const result=await api.audit();if(!result||typeof result!=='object')throw new Error('Invalid audit response.');setAudit(result)}
-  catch(e){setAudit(null);setAuditError(e.message||'Audit endpoint unavailable.')}
-  finally{setAuditLoading(false)}
- }
- useEffect(()=>{if(mode==='settings'){refreshAudit()}else{setAudit(null);setAuditError('Audit evidence has not been retrieved.')}},[mode,api,refresh]);
- async function downloadArtifact(artifact){
-  if(mock||downloadId||!artifact?.id)return;
-  setDownloadId(artifact.id);setError('');
-  try{
-   const blob=await api.artifact(artifact.id);
-   const url=URL.createObjectURL(blob);const anchor=document.createElement('a');anchor.href=url;anchor.download=(artifact.filename||'iris-deliverable').replace(/[\\/]/g,'_');document.body.appendChild(anchor);anchor.click();anchor.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
-  }catch(e){setError(e.message||'Download failed.')}finally{setDownloadId('')}
- }
- const backendLabel=base||'Same origin';
- const isAttached=mode==='documents'?pdf:mode==='vision'?image:null;
- const sidePanel=mode==='documents'||mode==='vision'||mode==='agents';
- return <div className="app">
-  {showSidebar&&<div className="mobile-overlay" onClick={()=>setShowSidebar(false)}/>}
-  <aside className={'sidebar '+(showSidebar?'open':'')}>
-   <div className="sidebar-brand"><Logo/><button className="icon-btn mobile-close" onClick={()=>setShowSidebar(false)} aria-label="Close sidebar"><I component={X}/></button></div>
-   <button className="new-btn" onClick={()=>startSession()} disabled={busy||uploading}><I component={Plus}/><span>New session</span><span className="shortcut">+</span></button>
-   <div className="side-label">WORKSPACE</div>
-   <nav className="nav">{modes.map(m=><button key={m.id} disabled={busy||uploading} onClick={()=>selectMode(m.id)} className={'nav-btn '+(mode===m.id?'active':'')}><I component={m.icon}/><span>{m.label}</span>{mode===m.id&&<span className="nav-indicator"/>}</button>)}</nav>
-   <div className="history-head"><span className="side-label">RECENT SESSIONS</span><I component={History} size={15}/></div>
-   <div className="history">{sessions.map(s=><div key={s.id} className={'history-row '+(s.id===activeId&&mode!=='settings'?'selected':'')}><button title={s.title} disabled={busy||uploading} onClick={()=>activateSession(s)}><I component={modes.find(m=>m.id===s.mode)?.icon||MessageSquare} size={15}/><span>{s.title}</span></button><button className="delete-session" aria-label={'Delete '+s.title} disabled={busy||uploading} onClick={()=>removeSession(s.id)}><I component={X} size={13}/></button></div>)}</div>
-   <div className="sidebar-bottom">
-    <div className="side-status"><div className="status-icon"><I component={ShieldCheck} size={19}/></div><div><strong>{mock?'Preview workspace':'Sovereign workspace'}</strong><span>{mock?'No inference':health?.local&&connected?'On-prem runtime reported':'Runtime status unverified'}</span></div></div>
-    <button className={'nav-btn '+(mode==='settings'?'active':'')} onClick={()=>selectMode('settings')} disabled={busy||uploading}><I component={Settings}/><span>Settings & privacy</span></button>
-    <div className="side-footer"><span>IRIS · CH-19</span><span>v1.0</span></div>
-   </div>
-  </aside>
-  <main className="workspace">
-   <header className="topbar">
-    <div className="top-left"><button className="icon-btn mobile-toggle" aria-label="Open sidebar" onClick={()=>setShowSidebar(true)}><I component={Menu}/></button><span className="breadcrumb">Workspace <I component={ChevronRight} size={14}/></span><strong>{mode==='settings'?'Settings':currentMode.label}</strong></div>
-    <div className="top-right">
-      {mode!=='settings'&&<div className="model-select"><I component={Cpu} size={17}/><select aria-label="Select model" value={model} disabled={busy||uploading} onChange={e=>setModel(e.target.value)}>{!eligibleModels.length&&<option value="">No ready model</option>}{eligibleModels.map(m=><option key={m.id} value={m.id}>{m.name||m.id}</option>)}</select><I component={ChevronDown} size={14}/></div>}
-      <Status mock={mock} health={health} connected={connected}/>
-      <button className="icon-btn" title={dark?'Light mode':'Dark mode'} aria-label="Toggle theme" onClick={()=>setDark(d=>!d)}><I component={dark?Sun:Moon} size={19}/></button>
-      {sidePanel&&<button className={'icon-btn context-toggle '+(showContext?'on':'')} aria-label="Toggle context panel" title="Toggle context panel" onClick={()=>setShowContext(v=>!v)}><I component={PanelRight}/></button>}
+  function openWorkspace(id) {
+    const latest = sessions.find(s => s.mode === id);
+    if (latest) show(latest); else start(id);
+  }
+  function removeSession(id) {
+    const rest = sessions.filter(s => s.id !== id);
+    const next = rest.length ? rest : [newSession('chat')];
+    setSessions(next);
+    if (activeId === id) setActiveId(next[0].id);
+  }
+  function startAgain() {
+    for (const stop of readStops.current.values()) stop.abort();
+    reads.current.clear(); readStops.current.clear(); queue.current = Promise.resolve();
+    const s = newSession('chat');
+    setSessions([s]); setActiveId(s.id); setDrafts({}); setFiles([]); setAskingId(null); setLeftOut([]); setImage(null); setProblem('');
+    setLink({ checked: false, connected: false, health: null, models: [], audit: null });
+  }
+  function pickStart(row) {
+    setDraft(row.prompt);
+    if (row.format !== undefined) setFormat(row.format);
+    inputRef.current?.focus();
+  }
+
+  // Files. Each one is read as soon as it is added, one at a time.
+
+  function readFile(item) {
+    const stop = new AbortController();
+    readStops.current.set(item.id, stop);
+    const read = queue.current.then(async () => {
+      stop.signal.throwIfAborted();
+      patchFile(item.id, { state: 'reading', error: '' });
+      const record = await api.upload(item.file, stop.signal);
+      if (record.status !== 'ready' || !record.document_id) throw new Error('The backend could not make this file readable.');
+      patchFile(item.id, { state: 'ready', record });
+      return record;
+    }).catch(error => { patchFile(item.id, { state: 'failed', error: error.message || 'Could not read this file.' }); throw error; });
+    queue.current = read.catch(() => {});
+    reads.current.set(item.id, read);
+    return read;
+  }
+  function addFiles(list) {
+    const chosen = [...list];
+    if (!chosen.length) return;
+    setProblem('');
+    if (mode === 'vision') {
+      const wrong = validateFile(chosen[0], 'vision');
+      if (wrong) return setProblem(wrong);
+      return setImage(chosen[0]);
+    }
+    if (!preview && !connected) return setProblem('Connect the IRIS backend in Settings before adding files.');
+    const problems = [], items = [];
+    for (const file of chosen) {
+      const wrong = files.length + items.length >= MOST_FILES ? `IRIS holds ${MOST_FILES} files at a time. Remove one first.` : validateFile(file, 'documents');
+      if (wrong) problems.push(chosen.length > 1 ? `${file.name}: ${wrong}` : wrong);
+      else items.push({ id: uid(), file, state: 'waiting' });
+    }
+    if (problems.length) setProblem([...new Set(problems)].join(' '));
+    if (!items.length) return;
+    setFiles(old => [...old, ...items]);
+    setAskingId(items.at(-1).id);
+    if (window.innerWidth > WIDE) setPanel(true);
+    items.forEach(readFile);
+  }
+  function removeFile(id) {
+    readStops.current.get(id)?.abort(new Error('Removed'));
+    reads.current.delete(id); readStops.current.delete(id);
+    const rest = files.filter(f => f.id !== id);
+    setFiles(rest);
+    if (askingId === id) setAskingId(rest.at(-1)?.id || null);
+  }
+
+  // Asking
+
+  async function submit(event) {
+    event?.preventDefault?.();
+    const text = draft.trim();
+    if (!text) return;
+    if (job) return setProblem('IRIS is still working on another request. Wait for it, or stop it.');
+    if (!canRun) return setProblem(connected ? 'No ready model can do this. Check the models in Settings.' : 'IRIS cannot reach its backend. Set up the connection in Settings.');
+    if (mode === 'documents' && !asking) return setProblem('Add a file first, then ask about it.');
+    if (mode === 'vision' && !image) return setProblem('Add a picture first, then ask about it.');
+    const inUse = mode === 'documents' ? [asking] : mode === 'agents' ? forAgent : [];
+    const names = mode === 'vision' ? [image.name] : inUse.map(f => f.file.name);
+    const here = session, started = Date.now(), control = new AbortController(), { signal } = control;
+    stopper.current = control;
+    setProblem(''); setDrafts(d => ({ ...d, [here.id]: '' }));
+    setJob({ sessionId: here.id, mode, text, files: names, phase: inUse.some(f => !f.record) ? 'reading' : 'working', started });
+    try {
+      const ids = [];
+      const stopped = new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+      stopped.catch(() => {});
+      for (const item of inUse) {
+        const record = item.record || await Promise.race([stopped, item.state === 'failed' ? readFile(item) : reads.current.get(item.id) || readFile(item)]);
+        ids.push(record.document_id);
+      }
+      setJob(j => j && { ...j, phase: 'working' });
+      const history = here.entries.filter(e => !e.preview).flatMap(e => [{ role: 'user', content: e.text }, { role: 'assistant', content: e.answer.response }]);
+      const answer = mode === 'chat' ? await api.chat(text, model, history, signal)
+        : mode === 'documents' ? await api.query(ids[0], text, model, signal)
+        : mode === 'vision' ? await api.analyze(image, text, model, signal)
+        : await api.runAgent(text, model, ids, signal, format || undefined);
+      if (typeof answer?.response !== 'string') throw new Error('The backend sent an answer IRIS cannot read.');
+      const entry = { id: uid(), text, files: names, answer, preview, checked: null };
+      setSessions(list => list.map(s => (s.id === here.id ? { ...s, title: s.title || text.slice(0, 60), entries: [...s.entries, entry] } : s)));
+      setAnswers(n => n + 1);
+      if (mode === 'agents' && window.innerWidth > WIDE) setPanel(true);
+    } catch (error) {
+      setProblem(signal.aborted ? 'Stopped. Your request is back in the box.' : error.message || 'The request failed. Try again.');
+      setDrafts(d => ({ ...d, [here.id]: d[here.id] || text }));
+    } finally {
+      setJob(null); stopper.current = null; setPoll(n => n + 1);
+    }
+  }
+  async function download(file) {
+    setDownloading(file.id); setProblem('');
+    try {
+      const url = URL.createObjectURL(await api.artifact(file.id));
+      const a = Object.assign(document.createElement('a'), { href: url, download: (file.filename || 'iris-file').replace(/[\\/]/g, '_') });
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+    } catch (error) { setProblem(error.message || 'The download failed. Try again.'); } finally { setDownloading(''); }
+  }
+  const setChecked = (entryId, when) => setSessions(list => list.map(s => ({ ...s, entries: s.entries.map(e => (e.id === entryId ? { ...e, checked: when } : e)) })));
+  const browse = () => fileInput.current?.click();
+  const past = sessions.filter(s => s.entries.length || s.id === job?.sessionId);
+
+  const drop = mode === 'chat' || settings ? {} : {
+    onDragOver: e => { e.preventDefault(); setDropping(true); },
+    onDragLeave: e => { if (!e.currentTarget.contains(e.relatedTarget)) setDropping(false); },
+    onDrop: e => { e.preventDefault(); setDropping(false); addFiles(e.dataTransfer.files); },
+  };
+
+  const home = !settings && !session.entries.length && !working;
+  const mood = dropping ? 'wide' : files.some(f => f.state === 'reading') ? 'read' : typing && draft ? 'focus' : 'rest';
+
+  return (
+    <div className={'app' + (home ? ' home' : '') + (hasPanel && panel ? ' with-panel' : '')} onPointerMove={lean} {...drop}>
+      {/* It slows down behind an open session and holds still during a job, so the AI gets the graphics power. */}
+      <div className="scene"><Orb size={840} state={mood} dark={dark} look={gaze} keys={draft.length} done={answers} pace={home ? 40 : job ? 0 : 15} /></div>
+
+      <header className="top">
+        <div className="brand"><img src={import.meta.env.BASE_URL + 'iris.svg'} alt="" /><span>IRIS</span></div>
+        <nav className="dock glass" aria-label="Workspaces">
+          {WORKSPACES.map(w => {
+            const Icon = ICONS[w.id], here = !settings && mode === w.id;
+            return <button key={w.id} aria-current={here ? 'page' : undefined} onClick={() => openWorkspace(w.id)}><Icon size={18} strokeWidth={1.8} aria-hidden="true" />{w.label}{job?.mode === w.id && <i className="busy-dot" title="Working" />}</button>;
+          })}
+        </nav>
+        <div className="tools glass">
+          <Proof state={connection} audit={audit} onOpen={() => { setSettings(true); setMenu(false); }} />
+          <div className="menu-wrap">
+            <button className="icon-btn" aria-label="Sessions this visit" aria-expanded={menu} title="Sessions this visit" onClick={() => setMenu(m => !m)}><History size={19} /></button>
+            {menu && <>
+              <div className="shade" onClick={() => setMenu(false)} />
+              <div className="menu glass" role="dialog" aria-label="Sessions this visit">
+                <button className="soft wide" onClick={() => start()}><Plus size={17} aria-hidden="true" />New session</button>
+                {past.length ? <ul>{past.map(s => (
+                  <li key={s.id} className={!settings && s.id === session.id ? 'here' : ''}>
+                    <button title={s.title || job?.text} onClick={() => show(s)}>{s.title || job?.text}</button>
+                    <button className="icon-btn" aria-label={'Delete ' + (s.title || 'session')} disabled={s.id === job?.sessionId} onClick={() => removeSession(s.id)}><X size={15} /></button>
+                  </li>))}</ul> : <p className="quiet">Your sessions appear here until you close this tab.</p>}
+              </div>
+            </>}
+          </div>
+          <button className="icon-btn" aria-label="Toggle theme" title={dark ? 'Use light theme' : 'Use dark theme'} onClick={() => setDark(d => !d)}>{dark ? <Sun size={19} /> : <Moon size={19} />}</button>
+          <button className="icon-btn" aria-label="Settings & privacy" aria-current={settings ? 'page' : undefined} title="Settings & privacy" onClick={() => { setSettings(true); setMenu(false); }}><Settings size={19} /></button>
+        </div>
+      </header>
+
+      {settings ? (
+        <SettingsPage {...{ link, base, preview, dark, setDark }} busy={Boolean(job)} refresh={() => setPoll(n => n + 1)}
+          onBase={value => { if (PUBLIC_PREVIEW) return; if (value !== base) startAgain(); setBase(value); setPoll(n => n + 1); }} onPreview={on => { if (PUBLIC_PREVIEW) return; startAgain(); setPreview(on); }} />
+      ) : (
+        <main className={'stage' + (home ? '' : ' glass')}>
+          {home ? <div className="hello"><h1>{workspace.title}</h1><p>{workspace.intro}</p></div> : (
+            <div className="scroll"><div className="entries">
+              {session.entries.map(e => <Entry key={e.id} entry={e} onDownload={download} downloading={downloading} onChecked={when => setChecked(e.id, when)} />)}
+              {working && <Working job={job} dark={dark} />}
+              <div ref={endRef} />
+            </div></div>
+          )}
+          <form className="composer" onSubmit={submit}>
+            {problem && <div className="problem" role="alert"><p>{problem}</p><button type="button" className="icon-btn" aria-label="Dismiss" onClick={() => setProblem('')}><X size={16} /></button></div>}
+            <div className="box">
+              <textarea ref={inputRef} aria-label="Message" rows={home ? 2 : 1} value={draft} placeholder={workspace.placeholder} onChange={e => setDraft(e.target.value)} onFocus={() => setTyping(true)} onBlur={() => setTyping(false)}
+                onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); } }} />
+              <div className="box-tools">
+                <input ref={fileInput} className="sr-only" type="file" tabIndex={-1} aria-label="Choose files" multiple={mode !== 'vision'} accept={mode === 'vision' ? VISION_ACCEPT : DOCUMENT_ACCEPT}
+                  onChange={e => { addFiles(e.target.files); e.target.value = ''; }} />
+                {mode !== 'chat' && <button type="button" className="soft" onClick={browse}><Plus size={17} aria-hidden="true" />{mode === 'vision' ? 'Picture' : 'Files'}</button>}
+                {hasPanel && !panel && mode !== 'vision' && <button type="button" className="soft" aria-label="Show files" onClick={() => setPanel(true)}><FolderOpen size={17} aria-hidden="true" />{files.length || 'None'}</button>}
+                {mode === 'documents' && asking && <span className="about" title={asking.file.name}>Asking {asking.file.name}</span>}
+                {mode === 'vision' && image && <span className="about" title={image.name}>Asking about {image.name}</span>}
+                {mode === 'agents' && (
+                  <fieldset className="formats"><legend className="sr-only">What to make</legend>
+                    {FORMATS.map(([value, name]) => <label key={value}><input type="radio" name="format" value={value} checked={format === value} onChange={() => setFormat(value)} />{name}</label>)}
+                  </fieldset>
+                )}
+                <select aria-label="Select model" title="AI model" value={model} onChange={e => setModel(e.target.value)} disabled={Boolean(job)}>
+                  {!usable.length && <option value="">No ready model</option>}
+                  {usable.map(m => <option key={m.id} value={m.id}>{m.id === 'auto' ? 'Auto model' : m.name || m.id}</option>)}
+                </select>
+                {/* Different keys: otherwise the Stop button becomes the Send button mid-click and sends the request again. */}
+                {working
+                  ? <button key="stop" type="button" className="send" aria-label="Stop request" title="Stop" onClick={() => stopper.current?.abort(new Error('Stopped'))}><Square size={15} fill="currentColor" aria-hidden="true" /></button>
+                  : <button key="send" type="submit" className="send" aria-label="Send message" title="Send" disabled={!draft.trim()}><ArrowUp size={21} strokeWidth={2.4} aria-hidden="true" /></button>}
+              </div>
+            </div>
+          </form>
+          {home && <Starters workspace={workspace} onPick={pickStart} />}
+        </main>
+      )}
+
+      {hasPanel && panel && (
+        <aside className="panel glass" aria-label={mode === 'vision' ? 'Picture' : 'Files'}>
+          <button className="icon-btn panel-close" aria-label="Close panel" title="Hide" onClick={() => setPanel(false)}><X size={18} /></button>
+          {mode === 'vision' ? <PicturePanel image={image} onBrowse={browse} onRemove={() => setImage(null)} /> : (
+            <>
+              <section>
+                <h2>{mode === 'agents' ? `Files for this job${files.length ? ` (${forAgent.length})` : ''}` : `Files${files.length ? ` (${files.length})` : ''}`}</h2>
+                {files.length > 0 && <p className="quiet">{mode === 'agents' ? 'Untick a file to leave it out.' : 'Choose the file to ask about.'}</p>}
+                {files.length > 0 && (
+                  <ul className="files">
+                    {files.map(f => (
+                      <FileRow key={f.id} item={f} choice={mode === 'agents' ? 'checkbox' : 'radio'} checked={mode === 'agents' ? !leftOut.includes(f.id) : f.id === askingId}
+                        onChoose={() => (mode === 'agents' ? setLeftOut(ids => (ids.includes(f.id) ? ids.filter(x => x !== f.id) : [...ids, f.id])) : setAskingId(f.id))}
+                        onRemove={() => removeFile(f.id)} onRetry={() => readFile(f)} />
+                    ))}
+                  </ul>
+                )}
+                <AddFiles onClick={browse} />
+              </section>
+              {mode === 'agents' && (working || lastSteps.length > 0) && (
+                <section><h2>{working ? 'Steps' : `${lastSteps.length} steps taken`}</h2>
+                  {working ? <p className="quiet">The steps appear here when the job is finished.</p> : <Steps steps={lastSteps} />}
+                </section>
+              )}
+              {mode === 'documents' && asking && <FilePreview file={asking.file} />}
+            </>
+          )}
+        </aside>
+      )}
+      {dropping && <div className="drop-here"><p>{mode === 'vision' ? 'Drop the picture to add it' : 'Drop files to add them'}</p></div>}
     </div>
-   </header>
-   {mock&&<div className="preview-banner"><I component={CircleAlert} size={16}/><span>{PUBLIC_PREVIEW?'Public UI preview · fixed fixtures only; no local model connected, no inference or file analysis.':'UI preview mode · fixed fixtures, no AI inference or file analysis.'}</span>{!PUBLIC_PREVIEW&&<button disabled={busy||uploading} onClick={()=>changeMock(false)}>Return to live mode <I component={ArrowRight} size={14}/></button>}</div>}
-   {mode==='settings'?<div className="settings-page">
-    <div className="settings-inner"><p className="eyebrow">WORKSPACE CONTROL</p><h1>Settings & privacy</h1><p className="muted">Manage the model connection and inspect the actual privacy boundary.</p>
-    <section className="settings-card"><div className="section-heading"><div className="section-icon"><I component={Cpu}/></div><div><h2>Local model runtime</h2><p>Connect to the FastAPI service and discover installed models.</p></div><Status mock={mock} health={health} connected={connected}/></div>
-      {PUBLIC_PREVIEW?<p className="privacy-note">This public site is a UI preview only. To use IRIS with a real local model, run the source code on your own computer. No prompts or documents are submitted to a backend here.</p>:<form onSubmit={saveBase} className="endpoint-form"><label htmlFor="endpoint">Backend base URL (changing it clears session data)</label><div><input id="endpoint" autoComplete="off" placeholder="http://localhost:8000" value={baseDraft} onChange={e=>setBaseDraft(e.target.value)} disabled={busy}/><button className="primary-btn" type="submit">Connect</button></div></form>}
-      {settingsError&&<p className="error-inline">{settingsError}</p>}
-      <div className="runtime-meta"><span>Runtime <strong>{health?.runtime||'Unknown'}</strong></span><span>API <strong>{mock?'Fixture':connected?'Reachable':'Unreachable'}</strong></span><span>Model <strong>{health?.model_ready?'Ready':'Unavailable'}</strong></span><button className="text-btn" onClick={()=>setRefresh(x=>x+1)} disabled={checking}><I component={RefreshCw} size={15} className={checking?'spin':''}/> Refresh</button></div>
-      <div className="model-list">{(mock?mockModels:models).length?(mock?mockModels:models).map(m=><div key={m.id} className="model-row"><I component={Cpu}/><div><strong>{m.name||m.id}</strong><small>{m.id} · {m.capabilities?.join(', ')||'Unknown capabilities'}</small></div><span className={'mini-tag '+(m.ready?'green':'')}>{mock?'Fixture':m.ready?'Ready':'Unavailable'}</span></div>):<p className="muted">No models reported. Check the backend and model runtime.</p>}</div>
-    </section>
-    <section className="settings-card"><div className="section-heading"><div className="section-icon"><I component={Shield}/></div><div><h2>Privacy boundary</h2><p>Know where requests and attachments are sent.</p></div></div>
-      <div className="privacy-grid"><Info title="Inference destination" value={mock?'None · preview':backendLabel} icon={Cpu}/><Info title="Data locality" value={mock?'No inference':connected&&health?.local===true?'Backend reports on-prem':'Unverified'} icon={LockKeyhole}/><Info title="Chat history" value="Session memory only" icon={History}/><Info title="Network fallback" value="Disabled in frontend" icon={ShieldCheck}/></div>
-      <p className="privacy-note">In live mode, messages and selected uploads are sent to the configured backend. Its retention, encryption, authentication and actual model routing must be verified separately. Never submit confidential data to an untrusted endpoint.</p>
-    </section>
-    <section className="settings-card"><div className="section-heading"><div className="section-icon"><I component={Activity}/></div><div><h2>Network audit evidence</h2><p>Inspect observed traffic and local execution scope.</p></div><button className="text-btn" onClick={refreshAudit} disabled={auditLoading}><I component={RefreshCw} className={auditLoading?'spin':''} size={15}/> Refresh</button></div>
-      {audit?<><div className="privacy-grid"><Info title="Outbound requests observed" value={audit.observed_outbound_requests==null?'Unavailable':String(audit.observed_outbound_requests)} icon={Activity}/><Info title="Blocked outbound attempts" value={audit.blocked_outbound_requests==null?'Unavailable':String(audit.blocked_outbound_requests)} icon={Shield}/><Info title="Evidence scope" value={audit.scope||'Unspecified'} icon={ScanEye}/><Info title="Verification" value={audit.verified===true&&audit.observed_outbound_requests===0?'Backend reports verified':'Unverified'} icon={ShieldCheck}/></div><p className="privacy-note">Source: {audit.source||'Unspecified'}. {audit.limitations||'Independently verify monitoring scope and enforcement.'}</p>{Array.isArray(audit.events)&&audit.events.length>0&&<div className="audit-events">{audit.events.slice(0,20).map((e,i)=><div className="audit-event" key={i}><span className="mini-tag">{e.disposition||'unknown'}</span><div><strong>{e.action||'Network event'}</strong><small>{e.destination||'Unknown destination'} · {e.timestamp||''}</small></div></div>)}</div>}</>:<p className="privacy-note">{auditLoading?'Retrieving audit evidence…':auditError} No air-gap claim is made without verified network evidence.</p>}</section>
-    <section className="settings-card"><div className="section-heading"><div className="section-icon"><I component={Settings}/></div><div><h2>Interface preferences</h2><p>Appearance and explicit design-preview mode.</p></div></div>
-     <div className="setting-row"><div><strong>Dark appearance</strong><p>Save your theme locally on this device.</p></div><Toggle enabled={dark} label="Dark appearance" onClick={()=>setDark(d=>!d)}/></div>
-     <div className="setting-row"><div><strong>UI preview mode</strong><p>{PUBLIC_PREVIEW?'The hosted site is locked to labeled interface fixtures.':'Use labeled fixed fixtures. Switching clears the current session history and attachments.'}</p></div><Toggle enabled={mock} label="UI preview mode" disabled={PUBLIC_PREVIEW||busy||uploading} onClick={()=>changeMock(!mock)}/></div>
-    </section></div>
-   </div>:<div className="workbench">
-    <section className="conversation">
-     <div className="conversation-scroll">
-     {!current.messages.length&&!pending?<div className="welcome">
-       <div className="welcome-mark"><img src={LOGO_URL} alt="IRIS"/><span className="mark-orbit one"/><span className="mark-orbit two"/></div>
-       <div className="welcome-copy"><div className="eyebrow"><span className="eyebrow-dot"/> {currentMode.label.toUpperCase()} WORKSPACE</div><h1>{currentMode.title}</h1><p>{currentMode.subtitle}</p></div>
-       <div className="feature-grid">{modes.filter(m=>m.id!==mode).map(m=><button className="feature-card" key={m.id} onClick={()=>selectMode(m.id)}><div className="feature-icon"><I component={m.icon} size={21}/></div><div><strong>{m.label}</strong><span>{m.desc}</span></div><I component={ArrowRight} size={16} className="feature-arrow"/></button>)}</div>
-       {!mock&&!canRun&&<div className="connect-note"><I component={WifiOff} size={17}/><div><strong>No compatible local model connected</strong><span>Connect the backend in Settings, or use labeled UI preview.</span></div><button onClick={()=>selectMode('settings')}>Configure <I component={ArrowRight} size={14}/></button></div>}
-     </div>:<div className="messages">
-      {current.messages.map(m=><Message key={m.id} item={m} onCopy={()=>copy(m)} copied={copied===m.id} onDownload={downloadArtifact} downloading={downloadId}/>)}
-      {pending&&<><Message item={{role:'user',content:pending,id:'pending'}}/><div className="message assistant"><div className="avatar"><img src={LOGO_URL} alt=""/></div><div className="message-body"><div className="message-meta"><strong>IRIS</strong><span>{mock?'Preview fixture':'Waiting for '+(selected?.name||model)}</span></div><div className="thinking"><span/><span/><span/> <p>{mode==='agents'?'Agent request running…':'Processing request…'}</p></div></div></div></>}
-     </div>}
-     <div ref={scrollRef}/>
-     </div>
-     <div className="composer-wrap">
-      <div className="composer-inner">
-       {error&&<div role="alert" className="error-banner"><I component={CircleAlert}/><span>{error}</span><button className="icon-btn" onClick={()=>setError('')} aria-label="Dismiss error"><I component={X} size={16}/></button></div>}
-       {!current.messages.length&&!busy&&<div className="suggestions">{currentMode.suggestions.map(s=><button key={s} onClick={()=>{setDraft(s);inputRef.current?.focus()}}>{s}<I component={ArrowRight} size={13}/></button>)}</div>}
-       <form onSubmit={submit} className="composer">
-        {isAttached&&<div className="attachment-chip"><I component={mode==='documents'?FileText:ImageIcon} size={16}/><span>{isAttached.file.name}</span><span className="muted">{mode==='documents'?(isAttached.record?(mock?'Fixture':'Indexed'):'Not indexed'):'Preview'}</span><button type="button" disabled={busy||uploading} onClick={()=>mode==='documents'?setPdf(null):setImage(null)} aria-label="Remove attachment"><I component={X} size={13}/></button></div>}
-        <textarea ref={inputRef} aria-label="Message" value={draft} rows={2} disabled={busy} onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();submit();}}} placeholder={currentMode.placeholder}/>
-        <div className="composer-actions"><div className="composer-tools">
-          <input ref={fileInput} className="sr-only" type="file" accept={mode==='vision'?VISION_ACCEPT:DOCUMENT_ACCEPT} onChange={e=>{if(e.target.files?.[0])chooseFile(e.target.files[0]);e.target.value=''}}/>
-          {(mode==='documents'||mode==='vision')?<button type="button" className="tool-btn" disabled={busy||uploading} onClick={()=>fileInput.current?.click()}><I component={Upload} size={16}/> Attach {mode==='documents'?'document':'image'}</button>:<button type="button" className="tool-btn" onClick={()=>selectMode('documents')} disabled={busy}><I component={Plus} size={16}/> Add context</button>}
-          <span className="tool-divider"/><span className="composer-mode"><I component={currentMode.icon} size={15}/> {currentMode.label}</span>
-        </div>
-        {busy?<button type="button" className="send-button stop" onClick={()=>taskAbort.current?.abort(new Error('Cancelled'))} title="Cancel request" aria-label="Cancel request"><I component={Square} size={16}/></button>:<button className="send-button" type="submit" disabled={!draft.trim()||uploading} title="Send" aria-label="Send message"><I component={ArrowUp} size={22}/></button>}
-        </div>
-       </form>
-       <div className="composer-foot"><span><I component={LockKeyhole} size={12}/> {mock?'Preview only':connected&&health?.local?'On-prem runtime reported':'Verify runtime before sharing private data'}</span><span>Enter to send · Shift + Enter for newline</span></div>
-      </div>
-     </div>
-    </section>
-    {sidePanel&&showContext&&<aside className="context-panel">
-      <div className="context-heading"><div><span className="eyebrow">CONTEXT</span><h2>{mode==='documents'?'Document library':mode==='vision'?'Image workspace':'Execution trace'}</h2></div><button className="icon-btn" aria-label="Close context" onClick={()=>setShowContext(false)}><I component={X} size={17}/></button></div>
-      {mode==='documents'&&<>
-       <DropZone type="document" disabled={busy||uploading} description="PDF, DOCX, XLSX, CSV, TXT, MD, PNG, JPG · 25 MB" onClick={()=>fileInput.current?.click()} onDrop={f=>chooseFile(f,'documents')}/>
-       {pdf&&<div className="asset-card"><div className="asset-title"><div className="section-icon"><I component={FileText}/></div><div><strong>{pdf.file.name}</strong><span>{humanSize(pdf.file.size)}</span></div><button className="icon-btn" aria-label="Clear selected document" disabled={busy||uploading} onClick={()=>setPdf(null)}><I component={X} size={16}/></button></div>
-       {pdfUrl&&pdfIsPdf&&<object className="pdf-preview" data={pdfUrl+'#toolbar=0&navpanes=0'} type="application/pdf" aria-label="PDF preview"><a href={pdfUrl} target="_blank" rel="noreferrer">Open PDF preview</a></object>}
-       {pdfUrl&&pdfIsImage&&<img className="image-preview" src={pdfUrl} alt="Selected document scan"/>}
-       {pdfUrl&&!pdfIsPdf&&!pdfIsImage&&<p className="file-preview-note">File selected. Indexing extracts its readable content; inline preview is available for PDFs and images.</p>}
-       {pdf.record?<div className="index-info"><span className="mini-tag green"><I component={Check} size={14}/>{mock?'Fixture ready':'Indexed'}</span><span>{pdf.record.pages??'—'} pages · {pdf.record.chunks??'—'} chunks</span></div>:<button className="primary-btn full" onClick={uploadPdf} disabled={uploading||busy}>{uploading?<><I component={RefreshCw} className="spin" size={16}/> Indexing…</>:<><I component={Upload} size={16}/> Upload & index</>}</button>}
-       {uploading&&<button className="text-btn full" onClick={()=>uploadAbort.current?.abort(new Error('Cancelled'))}>Cancel upload</button>}</div>}
-       {indexedDocs.length>0&&<div className="context-info"><I component={FolderOpen}/><strong>Indexed files ({indexedDocs.length})</strong><div className="indexed-list">{indexedDocs.map(d=><div key={d.record.document_id} className={'indexed-row '+(pdf?.record?.document_id===d.record.document_id?'selected':'')}><button type="button" className="indexed-name" disabled={busy||uploading} title={d.file.name} onClick={()=>setPdf(d)}><I component={FileText} size={15}/><span>{d.file.name}</span></button><button type="button" className="icon-btn" aria-label={'Remove indexed '+d.file.name} disabled={busy||uploading} onClick={()=>removeIndexed(d.record.document_id)}><I component={X} size={13}/></button></div>)}</div><p>Removing a file here detaches it from this workspace; backend storage is unchanged.</p></div>}
-       <div className="context-info"><I component={BookOpen}/><strong>Grounded retrieval</strong><p>Page references appear below the answer when the backend returns sources.</p></div>
-      </>}
-      {mode==='vision'&&<>
-       <DropZone type="image" disabled={busy} description="PNG, JPG up to 10 MB" onClick={()=>fileInput.current?.click()} onDrop={f=>chooseFile(f,'vision')}/>
-       {image&&<div className="asset-card"><div className="asset-title"><div className="section-icon"><I component={ImageIcon}/></div><div><strong>{image.file.name}</strong><span>{humanSize(image.file.size)}</span></div><button className="icon-btn" aria-label="Remove image" disabled={busy} onClick={()=>setImage(null)}><I component={X} size={16}/></button></div>{imageUrl&&<img className="image-preview" src={imageUrl} alt="Selected image"/>}</div>}
-       <div className="context-info"><I component={ScanEye}/><strong>Multimodal model required</strong><p>Only models reported as vision-capable appear in the model selector.</p></div>
-      </>}
-      {mode==='agents'&&<>
-       <div className="agent-status"><div className="section-icon"><I component={Activity}/></div><div><strong>{busy?'Request in progress':trace.length?'Trace received':'Awaiting task'}</strong><span>{busy?'Backend is executing the request':lastAssistant?.status||'No actions executed'}</span></div></div>
-       {busy&&<div className="progress-line"><i/></div>}
-       <div className="trace-list">{trace.map((step,i)=><div className="trace-step" key={i}><span className={'trace-dot '+step.status}>{step.status==='completed'?<I component={Check} size={13}/>:step.status==='failed'?<I component={X} size={13}/>:<I component={Clock3} size={13}/>}</span><div><strong>{step.name}</strong><span className="step-status">{step.status}</span><p>{step.detail}</p></div></div>)}</div>
-       {!trace.length&&!busy&&<div className="context-info"><I component={Workflow}/><strong>Real execution trace</strong><p>Steps will appear here when the backend returns its actual execution results.</p></div>}
-       <div className="context-info"><I component={FolderOpen}/><strong>Deliverable format</strong><p>Request a concrete output file. The backend must generate the selected format.</p><select aria-label="Agent deliverable format" className="format-select" value={outputFormat} onChange={e=>setOutputFormat(e.target.value)} disabled={busy}><option value="">Automatic / backend decides</option><option value="docx">Word document (.docx)</option><option value="pptx">PowerPoint (.pptx)</option><option value="xlsx">Excel workbook (.xlsx)</option><option value="code">Code (sandbox required)</option><option value="text">Text</option></select></div>
-       <div className="context-info"><I component={FileText}/><strong>Document context ({agentDocIds.length} selected)</strong>{indexedDocs.length?<div className="indexed-list">{indexedDocs.map(d=><label className="indexed-check" key={d.record.document_id}><input type="checkbox" checked={agentDocIds.includes(d.record.document_id)} disabled={busy} onChange={()=>toggleAgentDoc(d.record.document_id)}/><span title={d.file.name}>{d.file.name}</span></label>)}</div>:<p>No indexed documents. Add an SOP, spreadsheet or scan to give the agent context.</p>}<button className="text-btn" onClick={()=>selectMode('documents')} disabled={busy}>Open documents <I component={ArrowRight} size={14}/></button></div>
-      </>}
-      <div className="context-bottom"><I component={Shield} size={15}/><span>{mock?'No data processing in preview.':'Files are sent only on explicit upload or analysis.'}</span></div>
-    </aside>}
-   </div>}
-  </main>
- </div>;
+  );
 }
-function useObjectUrl(file){const[url,setUrl]=useState('');useEffect(()=>{if(!file){setUrl('');return;}const u=URL.createObjectURL(file);setUrl(u);return()=>URL.revokeObjectURL(u)},[file]);return url}
-function Info({title,value,icon}){return <div className="info-tile"><I component={icon}/><span>{title}</span><strong title={value}>{value}</strong></div>}
-function Toggle({enabled,label,onClick,disabled}){return <button type="button" role="switch" aria-checked={enabled} aria-label={label} className={'toggle '+(enabled?'checked':'')} onClick={onClick} disabled={disabled}><span/></button>}
-function DropZone({type,description,onClick,onDrop,disabled}){const [over,setOver]=useState(false);return <button type="button" disabled={disabled} className={'drop-zone '+(over?'over':'')} onClick={onClick} onDragOver={e=>{e.preventDefault();if(!disabled)setOver(true)}} onDragLeave={()=>setOver(false)} onDrop={e=>{e.preventDefault();setOver(false);if(!disabled&&e.dataTransfer.files[0])onDrop(e.dataTransfer.files[0]);}}><div className="drop-icon"><I component={Upload} size={21}/></div><strong>Drop {type} here, or browse</strong><span>{description}</span></button>}
-function Message({item,onCopy,copied,onDownload,downloading}){
- const user=item.role==='user';
- return <div className={'message '+(user?'user':'assistant')}><div className="avatar">{user?<span>Y</span>:<img src={LOGO_URL} alt=""/>}</div><div className="message-body"><div className="message-meta"><strong>{user?'You':'IRIS'}</strong>{!user&&<><span>{item.fixture?'UI preview fixture':item.model}</span>{Number.isFinite(item.duration)&&<span>· {(item.duration/1000).toFixed(2)}s</span>}{item.status&&<span>· {item.status}</span>}</>}</div>
- {item.attachment&&<div className="message-file"><I component={FileText} size={14}/>{item.attachment}</div>}
- {user?<div className="user-content">{item.content}</div>:<div className="markdown"><ReactMarkdown skipHtml components={{img:({alt})=><span>[Image: {alt||'external content'}]</span>,a:({href,children})=><a href={href} target="_blank" rel="noopener noreferrer">{children}</a>}}>{item.content}</ReactMarkdown></div>}
- {!user&&Array.isArray(item.sources)&&item.sources.length>0&&<div className="sources"><strong><I component={BookOpen} size={15}/> Retrieved sources</strong>{item.sources.map((s,i)=><div key={i}><span>Page {s.page}</span><p>{s.snippet}</p></div>)}</div>}
- {!user&&Array.isArray(item.artifacts)&&item.artifacts.length>0&&<div className="artifact-list"><strong className="artifact-heading"><I component={FolderOpen} size={16}/> Generated deliverables</strong>{item.artifacts.map((artifact,i)=><button className="artifact-row" key={artifact.id||i} disabled={item.fixture||!artifact.id||Boolean(downloading)} onClick={()=>onDownload?.(artifact)}><div className="section-icon"><I component={FileText}/></div><div><strong>{artifact.filename||'Deliverable'}</strong><span>{Number.isFinite(artifact.size_bytes)?humanSize(artifact.size_bytes):'Download file'}</span></div><I component={downloading===artifact.id?RefreshCw:Download} size={17} className={downloading===artifact.id?'spin':''}/></button>)}</div>}
- {!user&&<div className="message-actions"><button className="text-btn" onClick={onCopy}><I component={copied?Check:Copy} size={15}/>{copied?'Copied':'Copy'}</button></div>}
- </div></div>
+
+function useObjectUrl(file) {
+  const [url, setUrl] = useState('');
+  useEffect(() => {
+    if (!file) return setUrl('');
+    const u = URL.createObjectURL(file);
+    setUrl(u);
+    return () => URL.revokeObjectURL(u);
+  }, [file]);
+  return url;
 }
-export default App;
+
+function FilePreview({ file }) {
+  const url = useObjectUrl(file);
+  const pdf = /\.pdf$/i.test(file.name), picture = /\.(png|jpe?g|webp|gif|bmp)$/i.test(file.name);
+  if (!url || (!pdf && !picture)) return null;
+  return (
+    <section className="look"><h2>Preview</h2>
+      {pdf ? <object data={url + '#toolbar=0&navpanes=0'} type="application/pdf" aria-label={'Preview of ' + file.name}><a href={url} target="_blank" rel="noreferrer">Open the PDF</a></object> : <img src={url} alt={'Preview of ' + file.name} />}
+    </section>
+  );
+}
+
+function PicturePanel({ image, onBrowse, onRemove }) {
+  const url = useObjectUrl(image);
+  return (
+    <section className="look"><h2>Picture</h2>
+      {image && <>
+        {url && <img src={url} alt="Selected image" onError={e => { e.currentTarget.style.display = 'none'; }} />}
+        <p className="picture-name"><span title={image.name}>{image.name}</span><span className="quiet">{size(image.size)}</span><button className="icon-btn" aria-label="Remove image" onClick={onRemove}><X size={16} /></button></p>
+      </>}
+      <AddFiles picture onClick={onBrowse} />
+    </section>
+  );
+}
+
+function SettingsPage({ link, base, preview, dark, setDark, busy, refresh, onBase, onPreview }) {
+  const { connected, health, models, audit } = link;
+  const [address, setAddress] = useState(base), [wrong, setWrong] = useState('');
+  function connect(event) {
+    event.preventDefault();
+    try { const value = normalizeBase(address); setAddress(value); setWrong(''); onBase(value); } catch (error) { setWrong(error.message); }
+  }
+  const events = Array.isArray(audit?.events) ? audit.events.slice(0, 20) : [];
+  return (
+    <main className="stage glass settings"><div className="scroll"><div className="entries">
+      <h1>Settings & privacy</h1>
+
+      <section>
+        <h2>Connection</h2>
+        {PUBLIC_PREVIEW ? <p>This hosted interface is a sample preview only. No prompts or files are sent to a backend. Run IRIS locally for real AI.</p> : <form onSubmit={connect} className="connect">
+          <label htmlFor="endpoint">Backend address</label>
+          <div><input id="endpoint" autoComplete="off" spellCheck="false" value={address} onChange={e => setAddress(e.target.value)} disabled={busy} /><button className="soft" type="submit" disabled={busy}>Connect</button></div>
+          <p className="quiet">Changing the address clears this visit's sessions and files.</p>
+          {wrong && <p className="bad" role="alert">{wrong}</p>}
+        </form>}
+        <dl className="facts">
+          <div><dt>Backend</dt><dd>{preview ? 'Sample preview' : connected ? 'Connected' : 'Not reachable'}</dd></div>
+          <div><dt>AI model</dt><dd>{health?.model_ready ? 'Ready' : 'Not ready'}</dd></div>
+          <div><dt>Model server</dt><dd>{preview ? 'None' : health?.runtime || 'Unknown'}</dd></div>
+          <div><dt>Where it runs</dt><dd>{preview ? 'Nowhere' : connected && health?.local === true ? 'Your own computer, as reported by the backend' : 'Not confirmed'}</dd></div>
+        </dl>
+      </section>
+
+      <section>
+        <h2>Models</h2>
+        {models.length ? (
+          <div className="table-wrap"><table><thead><tr><th>Model</th><th>Can do</th><th>State</th></tr></thead>
+            <tbody>{models.map(m => <tr key={m.id}><td><strong>{m.name || m.id}</strong></td><td>{m.capabilities?.join(', ') || 'Not stated'}</td><td>{preview ? 'Sample' : m.ready ? 'Ready' : 'Not ready'}</td></tr>)}</tbody></table></div>
+        ) : <p>No models reported. Start the model server, then refresh.</p>}
+      </section>
+
+      <section id="network">
+        <div className="section-top"><h2>Network log</h2><button className="soft" onClick={refresh}><RefreshCw size={15} aria-hidden="true" />Refresh</button></div>
+        {audit ? <>
+          <dl className="facts">
+            <div><dt>Outbound connections seen</dt><dd className={audit.observed_outbound_requests ? 'bad' : ''}>{audit.observed_outbound_requests ?? 'Not available'}</dd></div>
+            <div><dt>Attempts blocked</dt><dd>{audit.blocked_outbound_requests ?? 'Not available'}</dd></div>
+            <div><dt>Watching since</dt><dd>{audit.started_at ? clock(audit.started_at) : 'Not stated'}</dd></div>
+            <div><dt>Independently verified</dt><dd>{audit.verified === true ? 'Yes, as reported by the backend' : 'No'}</dd></div>
+          </dl>
+          <p className="quiet">How this is measured: {audit.source || 'not stated'}. {audit.limitations || 'Check the scope of this monitoring yourself.'}</p>
+          {events.length > 0 && <div className="table-wrap"><table><thead><tr><th>Time</th><th>What happened</th><th>Where to</th><th>Type</th></tr></thead>
+            <tbody>{events.map((e, i) => <tr key={i}><td>{e.timestamp ? clock(e.timestamp) : ''}</td><td>{e.action || 'Network event'}</td><td>{e.destination || 'Unknown'}</td><td className={['blocked', 'outbound'].includes(e.disposition) ? 'bad' : ''}>{e.disposition || 'unknown'}</td></tr>)}</tbody></table></div>}
+        </> : <p>{preview ? 'The sample preview has no network log.' : 'This backend has not sent a network log.'} IRIS makes no claim about network isolation without one.</p>}
+      </section>
+
+      <section>
+        <h2>Your data</h2>
+        <p>{PUBLIC_PREVIEW ? "This hosted sample preview does not submit your files or prompts to a backend." : "Sessions stay in this browser tab and are gone when you close it. Files you add are sent to the backend address above and stay in its storage until someone deletes them there. Do not connect to an address you do not trust."}</p>
+      </section>
+
+      <section>
+        <h2>Display</h2>
+        <Switch on={dark} label="Dark theme" hint="Saved on this device." onClick={() => setDark(d => !d)} />
+        <Switch on={preview} label="UI preview mode" hint={PUBLIC_PREVIEW ? "The public site is locked to sample replies; no AI runs here." : "Shows sample replies without any AI. Turning it on or off clears this visit's sessions and files."} disabled={busy || PUBLIC_PREVIEW} onClick={() => onPreview(!preview)} />
+      </section>
+    </div></div></main>
+  );
+}

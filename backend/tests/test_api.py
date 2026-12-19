@@ -1,6 +1,9 @@
 import asyncio
 import io
+import re
+import shutil
 import socket
+import subprocess
 
 import docx
 import openpyxl
@@ -13,7 +16,8 @@ import live_check
 from agents import documents, sandbox
 from agents.loop import wanted_files
 from agents.rules import deciding_column, find_approvers, find_limits
-from agents.tools import Workspace, as_sheet, numbers_in, to_number
+from agents.tools import ToolError, Workspace, as_sheet, numbers_in, to_number
+from assistant import about_everything
 from rag.extract import tables_in_text
 from rag.index import split
 
@@ -136,7 +140,61 @@ def test_long_documents_are_searched(client, upload, ollama, with_embeddings):
     assert "lunch at noon" in sent and len(sent) < 8000
 
 
+def test_explain_this_covers_a_whole_long_document(client, upload, ollama):
+    text = "\n\n".join(f"Part {i}. " + f"Topic{i} is described here in some detail for the reader. " * 8 for i in range(60))
+    doc = upload("lecture.txt", text).json()
+    ask = lambda q: client.post("/api/documents/query", json={"document_id": doc["document_id"], "question": q}) and ollama.requests[-1]["messages"][-1]["content"]
+    sent = ask("explain me this")
+    parts = [int(n) for n in re.findall(r"Topic(\d+) ", sent)]
+    assert min(parts) == 0 and max(parts) == 59 and len(set(parts)) >= 8 and len(sent) < 11000
+    assert "Topic31 " in ask("What is Topic31?")
+    assert about_everything("What are the main findings?") and not about_everything("Explain escape sequences")
+
+
+def test_source_numbers_match_the_list(client, upload, ollama):
+    doc = upload("long.txt", "\n\n".join(f"Fact {i}. " + f"Word{i} " * 110 for i in range(5))).json()
+    ollama.answer = "First [2]. Then [4]. First again [2]."
+    body = client.post("/api/documents/query", json={"document_id": doc["document_id"], "question": "Explain this"}).json()
+    assert body["response"] == "First [1]. Then [2]. First again [1]." and len(body["sources"]) == 2
+
+
+def make(kind: str) -> bytes:
+    out = io.BytesIO()
+    if kind == "pptx":
+        deck = pptx.Presentation()
+        for words in ("Cover", "Pump P-101 trips at 9 bar"):
+            deck.slides.add_slide(deck.slide_layouts[5]).shapes.title.text = words
+        deck.save(out)
+    else:
+        Image.open(io.BytesIO(picture("Pump P-101"))).save(out, kind)
+    return out.getvalue()
+
+
+@pytest.mark.parametrize("name,data", [
+    ("deck.pptx", lambda: make("pptx")), ("page.html", b"<style>x{}</style><h1>Pump</h1><p>P-101 trips</p><script>bad()</script>"),
+    ("script.py", b"print('P-101')"), ("settings.weird", b"pump = P-101"), ("README", b"Pump P-101"), ("data.json", b'{"pump": "P-101"}'),
+    ("photo.webp", lambda: make("WEBP")), ("photo.tiff", lambda: make("TIFF")),
+    ("old.rtf", rb"{\rtf1\ansi Pump P-101 trips at 9 bar.}"),
+])
+def test_many_kinds_of_file(client, upload, ollama, name, data):
+    if name == "old.rtf" and not shutil.which("textutil") or name.startswith("photo") and not client.app.state.ocr.engine:
+        pytest.skip("needs a tool this computer does not have")
+    doc = good(upload(name, data() if callable(data) else data), *UPLOAD)
+    client.post("/api/documents/query", json={"document_id": doc["document_id"], "question": "Which pump?"})
+    sent = ollama.requests[-1]["messages"][-1]["content"]
+    assert "P-101" in sent and "bad()" not in sent
+
+
+@pytest.mark.skipif(not shutil.which("sips"), reason="needs macOS")
+def test_iphone_photos(client, tmp_path):
+    (tmp_path / "a.png").write_bytes(picture("4.2 bar"))
+    if subprocess.run(["sips", "-s", "format", "heic", str(tmp_path / "a.png"), "--out", str(tmp_path / "a.heic")], capture_output=True).returncode:
+        pytest.skip("this Mac cannot write HEIC")
+    good(client.post("/api/images/analyze", files={"file": ("a.heic", (tmp_path / "a.heic").read_bytes())}, data={"prompt": "Read it"}), *CHAT)
+
+
 @pytest.mark.parametrize("name,data,status", [
+    ("a.zip", b"PK", 415), ("a.mp4", b"x", 415), ("a.key", b"\x00\x01\x02", 415), ("a.pptx", b"PK not a zip", 400),
     ("a.exe", b"MZ", 415), ("a.pdf", b"not a pdf", 400), ("a.docx", b"PK not a zip", 400), ("a.png", b"not an image", 400),
     ("a.txt", b"", 400), ("a.txt", b"x" * (26 * 1024 * 1024), 413),
 ])
@@ -289,6 +347,7 @@ def test_office_files(tmp_path):
 def test_numbers():
     assert to_number("₹ 8,42,000") == 842000 and to_number("45 days") == 45 and to_number("P-101") is None
     assert numbers_in("8.42 lakh, 12 items, INR 7,95,000") == {842000.0, 795000.0}
+    assert numbers_in("795K, 876.5k and 2 thousand, 88 kg") == {795000.0, 876500.0, 2000.0}
     sheet = as_sheet([["Tender 12"], ["Vendor", "Price"], ["A", "1,000"]])
     assert sheet.columns == ["Vendor", "Price"] and sheet.rows == [["A", 1000]]
 
@@ -324,9 +383,26 @@ def test_false_only_claims_are_corrected():
     ws = Workspace({"task": ""}, {}, None, None, None, qualified=2, compared=5)
     said = {"text": ["It is the only vendor meeting all criteria.", "The sole compliant vendor is A.", "Only 2 bids came in."]}
     assert ws.fix_only(said) == {"text": ["It is a vendor meeting all criteria.", "A compliant vendor is A.", "Only 2 bids came in."]}
+    assert ws.fix_only("Bharat is selected as the sole compliant offer.") == "Bharat is selected as a compliant offer."
+    assert ws.fix_only("Bharat is the sole compliant winner with a score of 88.") == "Bharat is a compliant winner with a score of 88."
+    for true in ("Only compliant vendors are considered.", "Only compliant offers are considered.", "We chose A as the sole vendor for this job."):
+        assert ws.fix_only(true) == true
     ws.qualified = 1
     assert ws.fix_only(said) == said
     assert ws.fix_only("The three vendor bids were opened. Four vendors failed two limits.") == "The five vendor bids were opened. Four vendors failed two limits."
+
+
+def test_claims_of_highest_and_lowest_are_checked():
+    ws = Workspace({"task": ""}, {}, None, None, None, best="Bharat", ranking=(
+        ["", "Price (INR)", "Technical score", "Delivery (days)"],
+        [["Bharat", 842000, 88, 40], ["Deccan", 918000, 91, 35], ["Apex", 795000, 68, 30]], [["Bharat", 842000, 88, 40], ["Deccan", 918000, 91, 35]]))
+    for wrong in ("This vendor offers the highest technical score (88).", "Bharat has the shortest delivery time among compliant options."):
+        assert "is wrong" in ws.wrong_extreme(wrong)
+    for right in ("Bharat offers the lowest price at INR 842,000 among valid bids.", "Apex has the fastest delivery at 30 days.", "Deccan has the highest technical score, 91.",
+                  "The rules favour the lowest price.", "The second lowest price is 918,000.", "Deccan has the third lowest price (918,000).", "Bharat scored 88."):
+        assert ws.wrong_extreme(right) is None, right
+    with pytest.raises(ToolError):
+        ws.check_extremes("finish", {"answer": "This vendor offers the highest technical score (88)."})
 
 
 def test_the_rules_decide_who_approves():

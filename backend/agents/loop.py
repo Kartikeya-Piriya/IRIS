@@ -162,6 +162,8 @@ class Agent:
             raise ApiError(502, f"IRIS ran out of steps before making: {', '.join(KIND_NAMES[k] for k in missing)}.")
         last = run["steps"][-1]
         run["answer"] = last["output"] if last["tool"] == "finish" and last["status"] == "completed" else "The files are ready."
+        if ws.doubtful:
+            run["answer"] += "\n\nPlease check this sentence in the files. " + " ".join(dict.fromkeys(ws.doubtful))
         if ws.unproven:
             listed = ", ".join(f"{n:,.10g}" for n in sorted(ws.unproven))
             run["answer"] += f"\n\nPlease check these numbers. IRIS could not find them in your files: {listed}."

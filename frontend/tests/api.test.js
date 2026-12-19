@@ -67,7 +67,10 @@ test('file validation matches the FastAPI parser formats',()=>{
   assert.equal(validateFile(new File(['x'],'purchase_sop.docx',{type:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'}),'documents'),null);
   assert.equal(validateFile(new File(['x'],'bids.csv',{type:'text/csv'}),'documents'),null);
   assert.equal(validateFile(new File(['x'],'scan.png',{type:'image/png'}),'documents'),null);
-  assert.match(validateFile(new File(['x'],'image.webp',{type:'image/webp'}),'vision'),/PNG or JPEG/);
+  assert.equal(validateFile(new File(['x'],'image.webp',{type:'image/webp'}),'vision'),null);
+  for(const name of ['deck.pptx','old.doc','notes.rtf','main.py','page.html','photo.heic','README'])assert.equal(validateFile(new File(['x'],name),'documents'),null,name);
+  for(const name of ['setup.exe','files.zip','song.mp3'])assert.match(validateFile(new File(['x'],name),'documents'),/cannot read/,name);
+  assert.match(validateFile(new File(['x'],'deck.pptx'),'vision'),/image/);
 });
 test('agent sends all selected document IDs and requested format',async()=>{
   const {api,calls}=setup();await api.runAgent('Compare bids','auto',['sop','bids'],undefined,'docx');

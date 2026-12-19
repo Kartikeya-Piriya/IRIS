@@ -12,7 +12,7 @@ from typing import Awaitable, Callable
 import pypdfium2 as pdfium
 
 from agents import documents, sandbox
-from agents.rules import MONEY, find_approvers, ranking_choices
+from agents.rules import MONEY, find_approvers, ranking_choices, same_word, word_list
 from models.router import Router
 from rag import extract
 from rag.index import Index
@@ -23,10 +23,11 @@ READ_LIMIT = 2600
 KIND_NAMES = {"docx": "Word document", "pptx": "PowerPoint deck", "xlsx": "Excel workbook", "code": "Python script"}
 
 
-# "the only vendor that meets", "the sole compliant supplier"
-ONLY = re.compile(r"\b(?:the )?(?:sole|only) (?=(?:\w+ )?(?:compliant|qualif\w*|eligible|(?:vendor|supplier|bidder|option|candidate|one)s? (?:that|to|who|which|meet\w*|with|satisf\w*)))", re.I)
-
-
+# "the only vendor that meets", "the sole compliant supplier". Not "only compliant vendors are considered", which is true.
+_ONE = r"(?:vendor|supplier|bidder|bid|offer|proposal|quote|quotation|tender|submission|choice|option|candidate|one)"
+_FITS = r"(?:fully |technically )?(?:compliant|qualif\w+|eligible|valid)"
+ONLY = re.compile(rf"\b(?:the )?(?:sole|only) (?=(?:{_FITS} (?!\w+s\b)[a-z]+\b|{_ONE} (?:that|to|who|which|meet\w*|with|satisf\w*)\b))", re.I)
+EXTREME = re.compile(r"(?<!second )(?<!second-)(?<!third )(?<!fourth )(?<!fifth )(?<!next )\b(?:(highest|longest|greatest|largest)|(lowest|cheapest|shortest|fastest|quickest|smallest))\b", re.I)
 COUNTS = ["two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"]
 COUNT = re.compile(rf"\b({'|'.join(COUNTS)})\b(?= (?:\w+ )?(?:vendors?|bids|bidders|suppliers|quotes|quotations|proposals|offers)\b)", re.I)
 
@@ -45,12 +46,12 @@ def to_number(value) -> float | int | None:
 
 
 def numbers_in(text: str) -> set[float]:
-    """Numbers big or exact enough to matter. Also reads '8.42 lakh' as 842000."""
+    """Numbers big or exact enough to matter. Also reads '8.42 lakh' as 842000 and '842K' as 842000."""
     found = set()
-    for digits, unit in re.findall(r"(\d[\d,]*(?:\.\d+)?)\s*(lakhs?|crores?|lac|cr\b)?", text, re.I):
+    for digits, unit in re.findall(r"(\d[\d,]*(?:\.\d+)?)\s*(lakhs?|crores?|lac|cr\b|k\b|thousand)?", text, re.I):
         value = float(digits.replace(",", "").rstrip(".") or 0)
         if unit:
-            value *= 1e7 if unit.lower().startswith("cr") else 1e5
+            value *= {"c": 1e7, "l": 1e5}.get(unit[0].lower(), 1e3)
         if value >= 100 or "." in digits:
             found.add(value)
     return found
@@ -91,6 +92,8 @@ class Workspace:
     best: str | None = None  # the name in the top row of the latest ranking
     qualified: int = 0  # how many rows of that ranking meet every condition
     compared: int = 0  # how many rows it has
+    ranking: tuple = ((), (), ())  # its columns, all its rows, and the rows that meet every condition
+    doubtful: list = field(default_factory=list)  # claims the model kept although the table says otherwise
     approver: str | None = None  # who the rules say must approve the best row's price
     not_approvers: list = field(default_factory=list)
     used: tuple[str, str] | None = None  # (role, model) when a tool used a model of its own
@@ -101,7 +104,7 @@ class Workspace:
             self.known |= numbers_in(self.index.text(doc["document_id"]))
             if doc["kind"] in ("xlsx", "csv"):
                 raw = await asyncio.to_thread(extract.read_tables, Path(doc["path"]), doc["kind"])
-            elif doc["kind"] in ("pdf", "docx", "image"):
+            elif doc["kind"] in ("pdf", "docx", "pptx", "html", "image"):
                 raw = extract.tables_in_text(self.index.text(doc["document_id"]))
             else:
                 raw = {}
@@ -150,6 +153,36 @@ class Workspace:
             value = ONLY.sub(lambda m: "A " if m[0][0].isupper() else "a ", value)
         true = {self.compared, self.qualified, self.compared - self.qualified}
         return COUNT.sub(lambda m: m[0] if COUNTS.index(m[1].lower()) + 2 in true or self.compared > 10 else COUNTS[self.compared - 2], value)
+
+    def wrong_extreme(self, text: str) -> str | None:
+        """Find a claim such as "the highest score (88)" that the table disproves, and say what is true."""
+        columns, rows, valid = self.ranking
+        for sentence in re.split(r"(?<=[.;!?])\s+|\n+", text):
+            for sign in EXTREME.finditer(sentence):
+                after = word_list(sentence[sign.start() :])[:5]
+                for i, column in enumerate(columns):
+                    if not any(same_word(w, x) for w in after for x in word_list(column)):
+                        continue
+                    pick = max if sign[1] else min
+                    groups = [[r[i] for r in group if documents.is_number(r[i])] for group in (rows, valid)]
+                    true = {pick(g) for g in groups if g}
+                    values = {float(v) for g in groups for v in g}
+                    said = {n for d in re.findall(r"\d[\d,]*(?:\.\d+)?", sentence) if (n := float(d.replace(",", ""))) in values}
+                    about_best = self.best and (self.best.lower() in sentence.lower() or re.match(r"(this|the (selected|chosen|recommended)) ", sentence, re.I))
+                    if not said and about_best:
+                        said = {r[i] for r in valid[:1]}
+                    if said and true and not said & true:
+                        return f'"{sentence.strip()[:160]}" is wrong: the {sign[0].lower()} {column} is {documents.show(pick(groups[1] or groups[0]))} among the valid rows, not {documents.show(min(said))}.'
+                    break
+        return None
+
+    def check_extremes(self, tool: str, args: dict) -> None:
+        problem = self.wrong_extreme(flatten(args))
+        if problem and f"{tool} extreme" not in self.warned:
+            self.warned.add(f"{tool} extreme")
+            raise ToolError(f"{problem} Correct it or leave it out.")
+        if problem:
+            self.doubtful.append(problem)
 
     def fix_approver(self, args: dict) -> dict:
         """The rules decide who approves, not the model."""
@@ -290,6 +323,7 @@ async def rank_table(ws: Workspace, args: dict) -> str:
     label_at = next((i for i, v in enumerate(rows[0]) if isinstance(v, str)), None)
     ws.best, ws.qualified = str(good[0][label_at]) if good and label_at is not None else None, len(good)
     ws.compared = len(rows) if len(rows) > 1 else 0
+    ws.ranking = ([c if c in sheet.number_columns else "" for c in sheet.columns], rows, good)
     if not good:
         lines.append("RESULT: no row meets every condition.")
     elif ws.best:
@@ -348,6 +382,7 @@ def _table(ws: Workspace, args: dict) -> dict | None:
 async def write_word(ws: Workspace, args: dict) -> str:
     args = ws.fix_approver(ws.fix_only(args))
     ws.check_numbers("write_word", args)
+    ws.check_extremes("write_word", args)
     ws.check_choice("write_word", args["recommendation"])
     reference = f"IRIS/{ws.run['created_at'][:10].replace('-', '')}/{ws.run['run_id'][-4:].upper()}"
     name = await asyncio.to_thread(ws.add_file, args["title"], "docx", lambda p: documents.word(
@@ -359,6 +394,7 @@ async def write_word(ws: Workspace, args: dict) -> str:
 async def write_slides(ws: Workspace, args: dict) -> str:
     args = ws.fix_only(args)
     ws.check_numbers("write_slides", args)
+    ws.check_extremes("write_slides", args)
     name = await asyncio.to_thread(ws.add_file, args["title"], "pptx", lambda p: documents.slides(
         p, title=args["title"], subtitle=args["subtitle"], pages=args["slides"], table=_table(ws, args)))
     return f"Made {name} and opened it again to check it."
@@ -380,6 +416,7 @@ async def write_excel(ws: Workspace, args: dict) -> str:
 async def finish(ws: Workspace, args: dict) -> str:
     args = ws.fix_only(args)
     ws.check_numbers("finish", args)
+    ws.check_extremes("finish", args)
     ws.check_choice("finish", args["answer"])
     return args["answer"]
 

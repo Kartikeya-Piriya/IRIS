@@ -70,7 +70,7 @@ class Index:
     async def add(self, filename: str, data: bytes) -> dict:
         filename = re.sub(r"[\x00-\x1f/\\]", "_", Path(filename.replace("\\", "/")).name)[:120] or "file"
         kind = extract.kind_of(filename)
-        await asyncio.to_thread(extract.check_contents, kind, data)
+        await asyncio.to_thread(extract.check_contents, kind, data, filename)
         document_id = new_id("doc")
         path = self.store.uploads / f"{document_id}{Path(filename).suffix.lower()}"  # never the user's own name
         path.write_bytes(data)
