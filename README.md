@@ -6,6 +6,10 @@ SHORE Hackathon · CH-19 · A local-first AI workbench that combines a React/Vit
 
 [Open IRIS in your browser](https://kartikeya-piriya.github.io/IRIS/). This hosted frontend is locked to labeled UI fixtures; it performs no AI inference, file analysis, or agent execution. For the actual sovereign AI demo, run the local backend and frontend below.
 
+## IRIS Mobile (experimental)
+
+[Open IRIS Mobile](https://kartikeya-piriya.github.io/IRIS/mobile/) in an updated WebGPU-capable browser such as Chrome on Android. Load one of the Qwen2.5 quantized models; the first load fetches model files from the WebLLM model distribution sources. Inference takes place in a browser worker. Chat and local selectable-text PDF/text document retrieval are available. The app can be added to the home screen; cached resources may work offline, subject to browser storage and device support. The full desktop agent, OCR and vision features remain desktop-only. Real Android GPU inference requires device testing before it can be called verified.
+
 ## Download IRIS for Windows
 
 [Download the Windows preview ZIP](https://kartikeya-piriya.github.io/IRIS/downloads/IRIS-Windows-Preview.zip) or visit the [installation guide](https://kartikeya-piriya.github.io/IRIS/install/). Extract all files, install Python 3.12 and Ollama, then run `Start-IRIS.cmd`. On first launch IRIS installs Python dependencies and downloads the three open-weight models. The packaged frontend does not require Node.js. This is a preview release: the launcher has been exercised with a test-only model transport on Linux, and actual Windows GPU inference requires validation. All services bind to loopback. Do not expose the backend to the internet.

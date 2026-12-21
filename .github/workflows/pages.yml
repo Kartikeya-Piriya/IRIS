@@ -2,7 +2,7 @@ name: Publish public IRIS preview
 on:
   push:
     branches: [main]
-    paths: ['frontend/**', 'backend/**', 'packaging/**', 'README.md', 'API_CONTRACT*.md', '.github/workflows/pages.yml']
+    paths: ['frontend/**', 'backend/**', 'packaging/**', 'mobile/**', 'README.md', 'API_CONTRACT*.md', '.github/workflows/pages.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -45,6 +45,18 @@ jobs:
           cp /tmp/iris-downloads/* frontend/dist/downloads/
           test -f frontend/dist/install/index.html
           (cd frontend/dist/downloads && sha256sum -c IRIS-Windows-Preview.zip.sha256)
+      - name: Install, test and build the browser-local mobile edition
+        working-directory: mobile
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+          npm run build
+      - name: Add mobile edition
+        run: |
+          mkdir -p frontend/dist/mobile
+          cp -R mobile/dist/. frontend/dist/mobile/
+          test -f frontend/dist/mobile/sw.js
+          test -f frontend/dist/mobile/manifest.webmanifest
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

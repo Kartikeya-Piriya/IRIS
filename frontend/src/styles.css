@@ -288,3 +288,7 @@ td strong { font-weight: 620; }
 .install-guide { color: var(--ink); font-size: 14px; text-decoration: underline; text-underline-offset: 4px; }
 .local-download p, .hello .local-download p { margin: 9px 0 0; color: var(--quiet); font-size: 13px; line-height: 1.5; max-width: 50ch; }
 .settings .local-download { margin: 15px 0; }
+
+.mobile-download { background: transparent; color: var(--ink); border: 1px solid var(--line-strong); }
+.mobile-download:hover { background: var(--lift); }
+@media (max-width: 860px) { .mobile-download { background: var(--solid); color: var(--on-solid); border-color: transparent; } .local-download-button:not(.mobile-download) { background: transparent; color: var(--ink); border: 1px solid var(--line-strong); } }

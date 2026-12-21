@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUp, Download, FileText, FolderOpen, History, Image as ImageIcon, MessageSquare, Moon, Plus, RefreshCw, Settings, Square, Sun, Workflow, X } from 'lucide-react';
+import { ArrowUp, Download, Smartphone, FileText, FolderOpen, History, Image as ImageIcon, MessageSquare, Moon, Plus, RefreshCw, Settings, Square, Sun, Workflow, X } from 'lucide-react';
 import { createApi, DEFAULT_BASE, normalizeBase, validateFile, DOCUMENT_ACCEPT, VISION_ACCEPT } from './api.js';
 import { mockApi } from './mock.js';
 import { FORMATS, WORKSPACES } from './content.js';
@@ -10,14 +10,16 @@ const PUBLIC_PREVIEW = import.meta.env.VITE_PUBLIC_PREVIEW === 'true';
 const ICONS = { chat: MessageSquare, documents: FileText, vision: ImageIcon, agents: Workflow };
 const MOST_FILES = 20, WIDE = 1100;
 const DOWNLOAD_URL = import.meta.env.BASE_URL + 'downloads/IRIS-Windows-Preview.zip';
+const MOBILE_URL = import.meta.env.BASE_URL + 'mobile/';
 const INSTALL_URL = import.meta.env.BASE_URL + 'install/';
 function LocalDownload() {
   return <div className="local-download">
     <div className="local-download-actions">
+      <a className="local-download-button mobile-download" href={MOBILE_URL}><Smartphone size={17} aria-hidden="true" /> Try IRIS on your phone</a>
       <a className="local-download-button" href={DOWNLOAD_URL} download><Download size={17} aria-hidden="true" /> Download IRIS for Windows</a>
       <a className="install-guide" href={INSTALL_URL}>Setup guide</a>
     </div>
-    <p>Free Windows preview release. Run real AI on your own computer with Python and Ollama.</p>
+    <p>Run real AI locally: mobile browser preview (WebGPU required) or Windows app.</p>
   </div>;
 }
 
