@@ -1,4 +1,4 @@
-name: Publish public IRIS preview
+name: Publish IRIS browser workbench
 on:
   push:
     branches: [main]
@@ -34,23 +34,37 @@ jobs:
         run: npm run build -- --base=/
       - name: Package local app and verify archive
         run: python3 packaging/build-local-release.py /tmp/iris-downloads/IRIS-Windows-Preview.zip
-      - name: Build UI preview (no inference)
+      - name: Install and test browser engine dependencies
+        working-directory: mobile
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+      - name: Build browser-local desktop workbench
         working-directory: frontend
         env:
-          VITE_PUBLIC_PREVIEW: 'true'
+          VITE_BROWSER_LOCAL: 'true'
         run: npm run build -- --base=/IRIS/
+      - name: Smoke test browser-local UI
+        working-directory: frontend
+        run: |
+          npx playwright install chromium --with-deps
+          npm run preview -- --base=/IRIS/ &
+          SERVER=$!
+          trap 'kill "$SERVER" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:4173/IRIS/ >/dev/null; then break; fi
+            sleep 1
+          done
+          node browser-local-tests/smoke.cjs
       - name: Add public download and checksum
         run: |
           mkdir -p frontend/dist/downloads
           cp /tmp/iris-downloads/* frontend/dist/downloads/
           test -f frontend/dist/install/index.html
           (cd frontend/dist/downloads && sha256sum -c IRIS-Windows-Preview.zip.sha256)
-      - name: Install, test and build the browser-local mobile edition
+      - name: Build the experimental mobile edition
         working-directory: mobile
-        run: |
-          npm ci --no-audit --no-fund
-          npm test
-          npm run build
+        run: npm run build
       - name: Add mobile edition
         run: |
           mkdir -p frontend/dist/mobile

@@ -2,9 +2,9 @@
 
 SHORE Hackathon · CH-19 · A local-first AI workbench that combines a React/Vite frontend with a FastAPI service and open-weight models via Ollama.
 
-## Public interface preview
+## IRIS in your browser
 
-[Open IRIS in your browser](https://kartikeya-piriya.github.io/IRIS/). This hosted frontend is locked to labeled UI fixtures; it performs no AI inference, file analysis, or agent execution. For the actual sovereign AI demo, run the local backend and frontend below.
+[Open IRIS in your browser](https://kartikeya-piriya.github.io/IRIS/). No application installation or account required. Choose a model and send a message: the first request downloads model assets (hundreds of MB or more) and uses WebGPU in a browser worker. Use an up-to-date WebGPU-capable browser with hardware acceleration enabled. Chat and selectable-text PDF/text question answering run locally. Model quality, storage and speed depend on the device. Advanced vision, OCR, agent tasks and artifacts require the optional local backend below. The browser edition does not measure network-wide activity.
 
 ## IRIS Mobile (experimental)
 

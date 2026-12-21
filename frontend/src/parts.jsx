@@ -19,6 +19,9 @@ export function Proof({ state, audit, onOpen }) {
   const seen = audit?.observed_outbound_requests;
   const since = audit?.started_at ? ` since ${clock(audit.started_at)}` : '';
   const [tone, full, brief] = {
+    browserIdle: ['note','Browser AI · ready to load','Browser AI'],
+    browserLoading: ['note','Loading local model','Loading'],
+    browserReady: ['clear','Local AI model loaded','Local AI'],
     preview: ['note', 'Sample preview, no AI running', 'Preview'],
     checking: ['', 'Looking for the IRIS backend', 'Connecting'],
     offline: ['alarm', 'Backend not reachable', 'Offline'],
@@ -27,7 +30,7 @@ export function Proof({ state, audit, onOpen }) {
       ? [seen ? 'alarm' : 'clear', `${plural(seen, 'outbound connection')} seen`, `${seen} outbound`]
       : ['', 'No network record from this backend', 'No record'],
   }[state];
-  return <button className={'proof ' + tone} onClick={onOpen} title={state === 'ready' && Number.isFinite(seen) ? `Outbound connections seen${since}. Open the network log.` : 'Open the network log'}><i /><span className="full">{full}</span><span className="brief" aria-hidden="true">{brief}</span></button>;
+  return <button className={'proof ' + tone} onClick={onOpen} title={state.startsWith('browser') ? 'Local AI status and privacy' : state === 'ready' && Number.isFinite(seen) ? `Outbound connections seen${since}. Open the network log.` : 'Open the network log'}><i /><span className="full">{full}</span><span className="brief" aria-hidden="true">{brief}</span></button>;
 }
 
 export function Starters({ workspace, onPick }) {
@@ -56,9 +59,11 @@ export function Working({ job, dark }) {
       <Asked text={job.text} files={job.files} />
       <div className="working">
         <Orb size={220} state={reading ? 'read' : 'think'} dark={dark} pace={16} />
-        <p role="status">{reading ? 'Reading your files first' : DOING[job.mode]}</p>
+        <p role="status">{job.phase === 'loading' ? 'Loading your local AI model' : reading ? 'Reading your files first' : DOING[job.mode]}</p>
+        {job.phase === 'loading' && <div className="model-progress"><progress max="1" value={Math.max(0,Math.min(1,job.progress||0))}/><small>{job.text && job.phase === 'loading' ? job.loadText || 'Preparing model files…' : ''}</small></div>}
         <Seconds from={job.started} />
       </div>
+      {job.partial && <div className="prose live-answer"><ReactMarkdown skipHtml components={{img:()=>null,a:({children})=><span>{children}</span>}}>{job.partial}</ReactMarkdown></div>}
     </article>
   );
 }
@@ -134,12 +139,12 @@ function Record({ entry, onChecked }) {
   );
 }
 
-export function AddFiles({ picture, onClick }) {
+export function AddFiles({ picture, onClick, browserLocal }) {
   const Icon = picture ? ImageUp : FileUp;
   return (
     <button type="button" className="add" onClick={onClick}>
       <Icon size={22} strokeWidth={1.6} aria-hidden="true" />
-      <span><strong>{picture ? 'Add a picture' : 'Add files'}</strong>{picture ? 'PNG, JPG, WebP or HEIC, up to 10 MB' : 'Documents, sheets, slides, code or scans, up to 25 MB each'}</span>
+      <span><strong>{picture ? 'Add a picture' : 'Add files'}</strong>{picture ? 'PNG, JPG, WebP or HEIC, up to 10 MB' : browserLocal ? 'Searchable PDFs and text files, up to 10 MB' : 'Documents, sheets, slides, code or scans, up to 25 MB each'}</span>
     </button>
   );
 }

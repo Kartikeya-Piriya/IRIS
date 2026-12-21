@@ -1,14 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUp, Download, Smartphone, FileText, FolderOpen, History, Image as ImageIcon, MessageSquare, Moon, Plus, RefreshCw, Settings, Square, Sun, Workflow, X } from 'lucide-react';
 import { createApi, DEFAULT_BASE, normalizeBase, validateFile, DOCUMENT_ACCEPT, VISION_ACCEPT } from './api.js';
+import { browserApi } from '@iris/browser-api';
 import { mockApi } from './mock.js';
 import { FORMATS, WORKSPACES } from './content.js';
 import { Orb } from './Orb.jsx';
 import { AddFiles, clock, Entry, FileRow, Proof, size, Starters, Steps, Switch, Working } from './parts.jsx';
 
+const BROWSER_LOCAL = import.meta.env.VITE_BROWSER_LOCAL === 'true';
 const PUBLIC_PREVIEW = import.meta.env.VITE_PUBLIC_PREVIEW === 'true';
 const ICONS = { chat: MessageSquare, documents: FileText, vision: ImageIcon, agents: Workflow };
-const MOST_FILES = 20, WIDE = 1100;
+const MOST_FILES = BROWSER_LOCAL ? 4 : 20, WIDE = 1100;
 const DOWNLOAD_URL = import.meta.env.BASE_URL + 'downloads/IRIS-Windows-Preview.zip';
 const MOBILE_URL = import.meta.env.BASE_URL + 'mobile/';
 const INSTALL_URL = import.meta.env.BASE_URL + 'install/';
@@ -54,20 +56,21 @@ export default function App() {
   const inputRef = useRef(null), gaze = useRef({ x: 0, y: 0 }), fileInput = useRef(null), endRef = useRef(null);
   const stopper = useRef(null), queue = useRef(Promise.resolve()), reads = useRef(new Map()), readStops = useRef(new Map());
 
-  const api = useMemo(() => (preview ? mockApi : createApi(base)), [preview, base]);
+  const api = useMemo(() => (BROWSER_LOCAL ? browserApi : preview ? mockApi : createApi(base)), [preview, base]);
   const session = sessions.find(s => s.id === activeId) || sessions[0];
   const mode = session.mode;
-  const workspace = WORKSPACES.find(w => w.id === mode);
+  const original = WORKSPACES.find(w => w.id === mode);
+  const workspace = BROWSER_LOCAL ? { ...original, intro: mode === 'chat' ? 'Real AI, running privately in your browser. No installation or account needed.' : 'Attach a selectable-text PDF or text file and ask questions with source excerpts.' } : original;
   const draft = drafts[session.id] || '';
   const { connected, health, models, audit } = link;
   const usable = models.filter(m => m.ready && m.capabilities?.includes(workspace.capability));
-  const canRun = usable.some(m => m.id === model) && (preview || (connected && health?.model_ready));
+  const canRun = usable.some(m => m.id === model) && (BROWSER_LOCAL || preview || (connected && health?.model_ready));
   const asking = files.find(f => f.id === askingId);
   const forAgent = files.filter(f => !leftOut.includes(f.id));
   const working = job?.sessionId === session.id;
   const lastSteps = session.entries.at(-1)?.answer.steps || [];
   const hasPanel = mode !== 'chat' && !settings;
-  const connection = preview ? 'preview' : !link.checked ? 'checking' : !connected ? 'offline' : health?.model_ready ? 'ready' : 'degraded';
+  const connection = BROWSER_LOCAL ? (job?.phase === 'loading' ? 'browserLoading' : health?.model_ready ? 'browserReady' : 'browserIdle') : preview ? 'preview' : !link.checked ? 'checking' : !connected ? 'offline' : health?.model_ready ? 'ready' : 'degraded';
 
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
@@ -96,6 +99,7 @@ export default function App() {
 
   useEffect(() => { if (!usable.some(m => m.id === model)) setModel(usable[0]?.id || ''); }, [mode, models, model]);
   useEffect(() => { if (session.entries.length || working) endRef.current?.scrollIntoView({ block: 'end' }); }, [session.id, session.entries.length, working]);
+  useEffect(() => { if (working && job?.partial) endRef.current?.scrollIntoView({block:'end'}); }, [working, Math.floor((job?.partial?.length || 0)/120)]);
   useEffect(() => {
     const onKey = e => {
       if ((e.metaKey || e.ctrlKey) && e.key === 'k') { e.preventDefault(); inputRef.current?.focus(); }
@@ -169,10 +173,11 @@ export default function App() {
       if (wrong) return setProblem(wrong);
       return setImage(chosen[0]);
     }
-    if (!preview && !connected) return setProblem('Connect the IRIS backend in Settings before adding files.');
+    if (!BROWSER_LOCAL && !preview && !connected) return setProblem('Connect the IRIS backend in Settings before adding files.');
     const problems = [], items = [];
     for (const file of chosen) {
-      const wrong = files.length + items.length >= MOST_FILES ? `IRIS holds ${MOST_FILES} files at a time. Remove one first.` : validateFile(file, 'documents');
+      const unsupported = BROWSER_LOCAL && (!/\.(pdf|txt|md|csv|json|log|py|js|html)$/i.test(file.name) || file.size > 10*1024*1024);
+      const wrong = unsupported ? 'Use selectable-text PDF or text/code under 10 MB.' : files.length + items.length >= MOST_FILES ? `IRIS holds ${MOST_FILES} files at a time. Remove one first.` : validateFile(file, 'documents');
       if (wrong) problems.push(chosen.length > 1 ? `${file.name}: ${wrong}` : wrong);
       else items.push({ id: uid(), file, state: 'waiting' });
     }
@@ -186,6 +191,7 @@ export default function App() {
   function removeFile(id) {
     readStops.current.get(id)?.abort(new Error('Removed'));
     reads.current.delete(id); readStops.current.delete(id);
+    if (BROWSER_LOCAL) browserApi.removeDocument(files.find(f=>f.id===id)?.record?.document_id);
     const rest = files.filter(f => f.id !== id);
     setFiles(rest);
     if (askingId === id) setAskingId(rest.at(-1)?.id || null);
@@ -198,7 +204,7 @@ export default function App() {
     const text = draft.trim();
     if (!text) return;
     if (job) return setProblem('IRIS is still working on another request. Wait for it, or stop it.');
-    if (!canRun) return setProblem(connected ? 'No ready model can do this. Check the models in Settings.' : 'IRIS cannot reach its backend. Set up the connection in Settings.');
+    if (!canRun) return setProblem(BROWSER_LOCAL ? 'Choose a browser model and try again.' : connected ? 'No ready model can do this. Check the models in Settings.' : 'IRIS cannot reach its backend. Set up the connection in Settings.');
     if (mode === 'documents' && !asking) return setProblem('Add a file first, then ask about it.');
     if (mode === 'vision' && !image) return setProblem('Add a picture first, then ask about it.');
     const inUse = mode === 'documents' ? [asking] : mode === 'agents' ? forAgent : [];
@@ -217,8 +223,9 @@ export default function App() {
       }
       setJob(j => j && { ...j, phase: 'working' });
       const history = here.entries.filter(e => !e.preview).flatMap(e => [{ role: 'user', content: e.text }, { role: 'assistant', content: e.answer.response }]);
-      const answer = mode === 'chat' ? await api.chat(text, model, history, signal)
-        : mode === 'documents' ? await api.query(ids[0], text, model, signal)
+      const progress = update => setJob(j => j && j.sessionId === here.id && !signal.aborted ? {...j,...update} : j);
+      const answer = mode === 'chat' ? await api.chat(text, model, history, signal, progress)
+        : mode === 'documents' ? await api.query(ids[0], text, model, signal, progress)
         : mode === 'vision' ? await api.analyze(image, text, model, signal)
         : await api.runAgent(text, model, ids, signal, format || undefined);
       if (typeof answer?.response !== 'string') throw new Error('The backend sent an answer IRIS cannot read.');
@@ -253,17 +260,17 @@ export default function App() {
   };
 
   const home = !settings && !session.entries.length && !working;
-  const mood = dropping ? 'wide' : files.some(f => f.state === 'reading') ? 'read' : typing && draft ? 'focus' : 'rest';
+  const mood = dropping ? 'wide' : files.some(f => f.state === 'reading') ? 'read' : working ? 'think' : typing && draft ? 'focus' : 'rest';
 
   return (
     <div className={'app' + (home ? ' home' : '') + (hasPanel && panel ? ' with-panel' : '')} onPointerMove={lean} {...drop}>
       {/* It slows down behind an open session and holds still during a job, so the AI gets the graphics power. */}
-      <div className="scene"><Orb size={840} state={mood} dark={dark} look={gaze} keys={draft.length} done={answers} pace={home ? 40 : job ? 0 : 15} /></div>
+      <div className="scene"><Orb size={840} state={mood} dark={dark} look={gaze} keys={draft.length} done={answers} pace={home ? 60 : job ? 0 : 20} /></div>
 
       <header className="top">
         <div className="brand"><img src={import.meta.env.BASE_URL + 'iris.svg'} alt="" /><span>IRIS</span></div>
         <nav className="dock glass" aria-label="Workspaces">
-          {WORKSPACES.map(w => {
+          {WORKSPACES.filter(w => !BROWSER_LOCAL || ['chat','documents'].includes(w.id)).map(w => {
             const Icon = ICONS[w.id], here = !settings && mode === w.id;
             return <button key={w.id} aria-current={here ? 'page' : undefined} onClick={() => openWorkspace(w.id)}><Icon size={18} strokeWidth={1.8} aria-hidden="true" />{w.label}{job?.mode === w.id && <i className="busy-dot" title="Working" />}</button>;
           })}
@@ -289,12 +296,12 @@ export default function App() {
         </div>
       </header>
 
-      {settings ? (
+      {settings ? (BROWSER_LOCAL ? <BrowserSettings {...{dark,setDark,health}}/> :
         <SettingsPage {...{ link, base, preview, dark, setDark }} busy={Boolean(job)} refresh={() => setPoll(n => n + 1)}
           onBase={value => { if (PUBLIC_PREVIEW) return; if (value !== base) startAgain(); setBase(value); setPoll(n => n + 1); }} onPreview={on => { if (PUBLIC_PREVIEW) return; startAgain(); setPreview(on); }} />
       ) : (
         <main className={'stage' + (home ? '' : ' glass')}>
-          {home ? <div className="hello"><h1>{workspace.title}</h1><p>{workspace.intro}</p>{PUBLIC_PREVIEW && mode === "chat" && <LocalDownload />}</div> : (
+          {home ? <div className="hello"><h1>{workspace.title}</h1><p>{workspace.intro}</p>{BROWSER_LOCAL && mode === 'chat' && <div className="browser-note"><span className="browser-indicator"/> {health?.model_ready ? 'Local engine ready' : 'First message loads the model automatically · Wi-Fi recommended'}<small>Requires a WebGPU-compatible browser. First load may use hundreds of MB or more.</small></div>}{PUBLIC_PREVIEW && mode === "chat" && <LocalDownload />}</div> : (
             <div className="scroll"><div className="entries">
               {session.entries.map(e => <Entry key={e.id} entry={e} onDownload={download} downloading={downloading} onChecked={when => setChecked(e.id, when)} />)}
               {working && <Working job={job} dark={dark} />}
@@ -307,7 +314,7 @@ export default function App() {
               <textarea ref={inputRef} aria-label="Message" rows={home ? 2 : 1} value={draft} placeholder={workspace.placeholder} onChange={e => setDraft(e.target.value)} onFocus={() => setTyping(true)} onBlur={() => setTyping(false)}
                 onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); } }} />
               <div className="box-tools">
-                <input ref={fileInput} className="sr-only" type="file" tabIndex={-1} aria-label="Choose files" multiple={mode !== 'vision'} accept={mode === 'vision' ? VISION_ACCEPT : DOCUMENT_ACCEPT}
+                <input ref={fileInput} className="sr-only" type="file" tabIndex={-1} aria-label="Choose files" multiple={mode !== 'vision'} accept={mode === 'vision' ? VISION_ACCEPT : BROWSER_LOCAL ? '.pdf,.txt,.md,.csv,.json,.log,.py,.js,.html' : DOCUMENT_ACCEPT}
                   onChange={e => { addFiles(e.target.files); e.target.value = ''; }} />
                 {mode !== 'chat' && <button type="button" className="soft" onClick={browse}><Plus size={17} aria-hidden="true" />{mode === 'vision' ? 'Picture' : 'Files'}</button>}
                 {hasPanel && !panel && mode !== 'vision' && <button type="button" className="soft" aria-label="Show files" onClick={() => setPanel(true)}><FolderOpen size={17} aria-hidden="true" />{files.length || 'None'}</button>}
@@ -350,7 +357,7 @@ export default function App() {
                     ))}
                   </ul>
                 )}
-                <AddFiles onClick={browse} />
+                <AddFiles onClick={browse} browserLocal={BROWSER_LOCAL} />
               </section>
               {mode === 'agents' && (working || lastSteps.length > 0) && (
                 <section><h2>{working ? 'Steps' : `${lastSteps.length} steps taken`}</h2>
@@ -465,4 +472,15 @@ function SettingsPage({ link, base, preview, dark, setDark, busy, refresh, onBas
       </section>
     </div></div></main>
   );
+}
+
+function BrowserSettings({dark,setDark,health}) {
+ return <main className="stage glass settings"><div className="scroll"><div className="entries">
+ <h1>Settings & privacy</h1>
+ <section><h2>Local browser runtime</h2><p>IRIS uses WebGPU and open-weight Qwen models on your device. The first request loads the selected model, which the browser can cache. Model assets require network access on first use.</p>
+ <dl className="facts"><div><dt>Engine</dt><dd>{health?.model_ready ? 'Loaded' : 'Not loaded'}</dd></div><div><dt>Processing</dt><dd>On-device</dd></div><div><dt>WebGPU</dt><dd>{navigator.gpu ? 'Available API' : 'Unavailable'}</dd></div><div><dt>Network audit</dt><dd>Not measured in browser</dd></div></dl></section>
+ <section><h2>Your data</h2><p>Prompts and document excerpts are processed by the browser-local model, not an IRIS cloud inference API. Sessions and attached files remain in memory for this tab. Model assets may be cached by the browser. This edition does not measure network-wide activity.</p></section>
+ <section><h2>Display</h2><Switch on={dark} label="Dark theme" hint="Saved on this device." onClick={()=>setDark(d=>!d)}/></section>
+ <section><h2>Advanced local workbench</h2><p>Vision, scanned OCR and multi-step agents require the optional installed edition. The browser edition supports chat and searchable text documents.</p><p><a className="install-guide" href={INSTALL_URL}>Advanced edition setup guide</a></p></section>
+ </div></div></main>
 }
