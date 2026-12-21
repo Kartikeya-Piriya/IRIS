@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUp, FileText, FolderOpen, History, Image as ImageIcon, MessageSquare, Moon, Plus, RefreshCw, Settings, Square, Sun, Workflow, X } from 'lucide-react';
+import { ArrowUp, Download, FileText, FolderOpen, History, Image as ImageIcon, MessageSquare, Moon, Plus, RefreshCw, Settings, Square, Sun, Workflow, X } from 'lucide-react';
 import { createApi, DEFAULT_BASE, normalizeBase, validateFile, DOCUMENT_ACCEPT, VISION_ACCEPT } from './api.js';
 import { mockApi } from './mock.js';
 import { FORMATS, WORKSPACES } from './content.js';
@@ -9,6 +9,18 @@ import { AddFiles, clock, Entry, FileRow, Proof, size, Starters, Steps, Switch, 
 const PUBLIC_PREVIEW = import.meta.env.VITE_PUBLIC_PREVIEW === 'true';
 const ICONS = { chat: MessageSquare, documents: FileText, vision: ImageIcon, agents: Workflow };
 const MOST_FILES = 20, WIDE = 1100;
+const DOWNLOAD_URL = import.meta.env.BASE_URL + 'downloads/IRIS-Windows-Preview.zip';
+const INSTALL_URL = import.meta.env.BASE_URL + 'install/';
+function LocalDownload() {
+  return <div className="local-download">
+    <div className="local-download-actions">
+      <a className="local-download-button" href={DOWNLOAD_URL} download><Download size={17} aria-hidden="true" /> Download IRIS for Windows</a>
+      <a className="install-guide" href={INSTALL_URL}>Setup guide</a>
+    </div>
+    <p>Free Windows preview release. Run real AI on your own computer with Python and Ollama.</p>
+  </div>;
+}
+
 const uid = () => globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2);
 const newSession = mode => ({ id: uid(), mode, title: '', entries: [] });
 
@@ -280,7 +292,7 @@ export default function App() {
           onBase={value => { if (PUBLIC_PREVIEW) return; if (value !== base) startAgain(); setBase(value); setPoll(n => n + 1); }} onPreview={on => { if (PUBLIC_PREVIEW) return; startAgain(); setPreview(on); }} />
       ) : (
         <main className={'stage' + (home ? '' : ' glass')}>
-          {home ? <div className="hello"><h1>{workspace.title}</h1><p>{workspace.intro}</p></div> : (
+          {home ? <div className="hello"><h1>{workspace.title}</h1><p>{workspace.intro}</p>{PUBLIC_PREVIEW && mode === "chat" && <LocalDownload />}</div> : (
             <div className="scroll"><div className="entries">
               {session.entries.map(e => <Entry key={e.id} entry={e} onDownload={download} downloading={downloading} onChecked={when => setChecked(e.id, when)} />)}
               {working && <Working job={job} dark={dark} />}
@@ -402,7 +414,7 @@ function SettingsPage({ link, base, preview, dark, setDark, busy, refresh, onBas
 
       <section>
         <h2>Connection</h2>
-        {PUBLIC_PREVIEW ? <p>This hosted interface is a sample preview only. No prompts or files are sent to a backend. Run IRIS locally for real AI.</p> : <form onSubmit={connect} className="connect">
+        {PUBLIC_PREVIEW ? <div><p>This hosted interface is a sample preview only. No prompts or files are sent to a backend. Run IRIS locally for real AI.</p><LocalDownload /></div> : <form onSubmit={connect} className="connect">
           <label htmlFor="endpoint">Backend address</label>
           <div><input id="endpoint" autoComplete="off" spellCheck="false" value={address} onChange={e => setAddress(e.target.value)} disabled={busy} /><button className="soft" type="submit" disabled={busy}>Connect</button></div>
           <p className="quiet">Changing the address clears this visit's sessions and files.</p>

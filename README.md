@@ -6,6 +6,10 @@ SHORE Hackathon · CH-19 · A local-first AI workbench that combines a React/Vit
 
 [Open IRIS in your browser](https://kartikeya-piriya.github.io/IRIS/). This hosted frontend is locked to labeled UI fixtures; it performs no AI inference, file analysis, or agent execution. For the actual sovereign AI demo, run the local backend and frontend below.
 
+## Download IRIS for Windows
+
+[Download the Windows preview ZIP](https://kartikeya-piriya.github.io/IRIS/downloads/IRIS-Windows-Preview.zip) or visit the [installation guide](https://kartikeya-piriya.github.io/IRIS/install/). Extract all files, install Python 3.12 and Ollama, then run `Start-IRIS.cmd`. On first launch IRIS installs Python dependencies and downloads the three open-weight models. The packaged frontend does not require Node.js. This is a preview release: the launcher has been exercised with a test-only model transport on Linux, and actual Windows GPU inference requires validation. All services bind to loopback. Do not expose the backend to the internet.
+
 ## Quick start (run both services on the same computer)
 
 **1. Set up the model runtime and backend once, while online.** Install Python 3.12+, Node.js 22+ and Ollama. Follow [backend setup](backend/README.md), including all three model pulls. Start Ollama with its cloud features disabled, then run FastAPI on port 8000.
