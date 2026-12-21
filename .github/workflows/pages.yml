@@ -44,6 +44,18 @@ jobs:
         env:
           VITE_BROWSER_LOCAL: 'true'
         run: npm run build -- --base=/IRIS/
+      - name: Smoke test browser-local UI
+        working-directory: frontend
+        run: |
+          npx playwright install chromium --with-deps
+          npm run preview -- --base=/IRIS/ &
+          SERVER=$!
+          trap 'kill "$SERVER" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:4173/IRIS/ >/dev/null; then break; fi
+            sleep 1
+          done
+          node browser-local-tests/smoke.cjs
       - name: Add public download and checksum
         run: |
           mkdir -p frontend/dist/downloads
