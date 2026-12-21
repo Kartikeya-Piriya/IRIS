@@ -2,7 +2,7 @@ name: Publish public IRIS preview
 on:
   push:
     branches: [main]
-    paths: ['frontend/**', '.github/workflows/pages.yml']
+    paths: ['frontend/**', 'backend/**', 'packaging/**', 'README.md', 'API_CONTRACT*.md', '.github/workflows/pages.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -14,7 +14,7 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 12
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -23,13 +23,28 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm install --no-audit --no-fund
+      - name: Build live local frontend for the Windows package
+        working-directory: frontend
+        env:
+          VITE_PUBLIC_PREVIEW: 'false'
+          VITE_API_BASE_URL: 'http://127.0.0.1:8000'
+        run: npm run build -- --base=/
+      - name: Package local app and verify archive
+        run: python3 packaging/build-local-release.py /tmp/iris-downloads/IRIS-Windows-Preview.zip
       - name: Build UI preview (no inference)
         working-directory: frontend
         env:
           VITE_PUBLIC_PREVIEW: 'true'
+        run: npm run build -- --base=/IRIS/
+      - name: Add public download and checksum
         run: |
-          npm install --no-audit --no-fund
-          npm run build -- --base=/IRIS/
+          mkdir -p frontend/dist/downloads
+          cp /tmp/iris-downloads/* frontend/dist/downloads/
+          test -f frontend/dist/install/index.html
+          (cd frontend/dist/downloads && sha256sum -c IRIS-Windows-Preview.zip.sha256)
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

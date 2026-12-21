@@ -1,0 +1,29 @@
+IRIS | Local AI Workbench for Windows (preview release)
+
+1. Extract the complete ZIP to a folder you own (for example Documents/IRIS).
+2. Install Python 3.12 (if needed) from https://www.python.org/downloads/windows/
+   Select "Add Python to PATH" on installation.
+3. Install Ollama from https://ollama.com/download/windows (if needed).
+4. Double-click Start-IRIS.cmd. First run downloads Python libraries and three
+   AI models. Set aside about 10 GB of free space, and stay online while it
+   installs. After setup, IRIS can run offline.
+5. Wait for "IRIS is ready." The green IRIS interface opens in your browser at
+   http://127.0.0.1:5173. Keep the terminal open. Ask a question in real mode.
+   Press Ctrl+C in the terminal to stop. Your files remain in local-data.
+
+On macOS/Linux, with Python 3.12+ and Ollama installed, open a terminal here
+and run python3 launch.py.
+
+No Node.js installation is needed. The compiled frontend is included.
+No API keys or cloud subscription are required. Ollama uses supported GPU
+acceleration automatically where available. Exact speed depends on hardware.
+All three services bind to loopback; do not expose the ports to the internet.
+Windows limitations: OCR needs Tesseract on PATH, legacy Office and HEIC
+support varies, and executing AI-written code remains disabled on Windows.
+The public GitHub Pages link is a sample interface only:
+https://kartikeya-piriya.github.io/IRIS/
+
+This package is built from the existing merged IRIS design. Windows
+inference must still be tested on a real Windows computer. If startup
+fails, check logs/ (if present) and the terminal error. Never share your
+local-data folder or private documents when reporting a problem.
